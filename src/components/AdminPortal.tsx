@@ -1,5 +1,8 @@
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
   CheckCircle2,
   Copy,
   Edit3,
@@ -21,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Star,
   Store,
   Tag,
   Trash2,
@@ -84,6 +88,11 @@ interface AdminPortalProps {
   visuals?: StorefrontVisuals;
   categories?: DynamicCategory[];
   onDataChanged: () => Promise<void>;
+  onItemsUpdated?: (items: JewelryItem[]) => void;
+  onCategoriesUpdated?: (categories: DynamicCategory[]) => void;
+  onRatesUpdated?: (rates: MetalRate[]) => void;
+  onSettingsUpdated?: (settings: StoreSettings) => void;
+  onVisualsUpdated?: (visuals: StorefrontVisuals) => void;
   onClose: () => void;
 }
 
@@ -121,7 +130,7 @@ function createEmptyFormState(): ItemFormState {
     sku: '',
     name: '',
     category: 'Necklaces',
-    metalPurity: '22K',
+    metalPurity: 'NONE',
     audience: 'Women',
     occasion: 'None',
     collections: [],
@@ -150,6 +159,11 @@ export function AdminPortal({
   visuals,
   categories = DEFAULT_CATEGORIES,
   onDataChanged,
+  onItemsUpdated,
+  onCategoriesUpdated,
+  onRatesUpdated,
+  onSettingsUpdated,
+  onVisualsUpdated,
   onClose,
 }: AdminPortalProps) {
   const [authenticated, setAuthenticated] = useState(false);
@@ -188,6 +202,11 @@ export function AdminPortal({
   const [cutoutDataUrl, setCutoutDataUrl] = useState<string | null>(null);
   const [studioDataUrl, setStudioDataUrl] = useState<string | null>(null);
   const [usedAiSeg, setUsedAiSeg] = useState<boolean | null>(null);
+  const [aiOriginalUploadedUrl, setAiOriginalUploadedUrl] = useState<string | null>(null);
+  const [aiTargetSlotUrl, setAiTargetSlotUrl] = useState<string | null>(null);
+  const [aiApproved, setAiApproved] = useState(false);
+  const [applyingAi, setApplyingAi] = useState(false);
+  const [replacingGalleryIdx, setReplacingGalleryIdx] = useState<number | null>(null);
   const [audiencePrompted, setAudiencePrompted] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
 
@@ -254,6 +273,14 @@ export function AdminPortal({
   useEffect(() => {
     setSettingsEdit(settings);
   }, [settings]);
+
+  useEffect(() => {
+    if (!form.categoryId) return;
+    const matched = categories.find((c) => c.id === form.categoryId);
+    if (matched && matched.name !== form.category) {
+      setForm((prev) => ({ ...prev, category: matched.name }));
+    }
+  }, [categories, form.categoryId, form.category]);
 
   useEffect(() => {
     if (authenticated && activeTab === 'inquiries') {
@@ -348,81 +375,199 @@ export function AdminPortal({
     ratePerGram: livePurityRate,
   });
 
+  const syncGalleryState = (
+    nextGallery: string[],
+    extra?: Partial<Pick<ItemFormState, 'coverImageUrl' | 'cutoutImageUrl'>>
+  ) => {
+    const clean = Array.from(new Set(nextGallery.filter(Boolean)));
+    setForm((f) => ({
+      ...f,
+      galleryImages: clean,
+      coverImageUrl: extra?.coverImageUrl !== undefined ? extra.coverImageUrl : clean[0] || '',
+      cutoutImageUrl: extra?.cutoutImageUrl !== undefined ? extra.cutoutImageUrl : f.cutoutImageUrl,
+    }));
+  };
+
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     e.target.value = '';
 
     try {
       if (uploadMode === 'direct') {
-        setAiStatus('Uploading clear image directly...');
-        const directUrl = await prepareDirectJewelryImage(file);
-        const uploaded = await api.uploadImage(directUrl);
+        setAiStatus(
+          files.length > 1
+            ? `Uploading ${files.length} clear photos...`
+            : 'Uploading clear image directly...'
+        );
+        const uploadedList = await Promise.all(
+          files.map(async (file) => {
+            const directUrl = await prepareDirectJewelryImage(file);
+            return api.uploadImage(directUrl);
+          })
+        );
+        const urls = uploadedList.map((u) => u.url);
         setOriginalPreview(null);
         setCutoutDataUrl(null);
-        setStudioDataUrl(directUrl);
+        setAiOriginalUploadedUrl(null);
+        setAiTargetSlotUrl(null);
+        setAiApproved(false);
         setUsedAiSeg(null);
-        setForm((f) => ({
-          ...f,
-          coverImageUrl: uploaded.url,
-          cutoutImageUrl: null,
-          galleryImages:
-            f.galleryImages.length > 0 ? [uploaded.url, ...f.galleryImages.slice(1)] : [uploaded.url],
-        }));
+        setForm((f) => {
+          const combined = Array.from(new Set([...f.galleryImages, ...urls].filter(Boolean)));
+          const nextCover = f.coverImageUrl || combined[0] || '';
+          const ordered = nextCover
+            ? [nextCover, ...combined.filter((u) => u !== nextCover)]
+            : combined;
+          return {
+            ...f,
+            coverImageUrl: ordered[0] || '',
+            cutoutImageUrl: null,
+            galleryImages: ordered,
+          };
+        });
+        setStudioDataUrl(urls[0] || null);
         setAiStatus(null);
         setAudiencePrompted(true);
-        showToast('Clear photo uploaded directly! Confirm Men / Women / Kids collection.');
+        showToast(
+          files.length > 1
+            ? `Uploaded ${files.length} photos! Set cover or reorder anytime.`
+            : 'Clear photo uploaded directly! Confirm Men / Women / Kids collection.'
+        );
         return;
       }
 
-      const result = await processNoisyJewelryImage(file, {
+      // AI Studio Cleaner mode: always keep untouched original unchanged and generate separate enhanced preview for approval
+      setAiStatus('Preserving original photo & generating AI studio preview...');
+      const untouchedUploads = await Promise.all(
+        files.map(async (file) => {
+          const directUrl = await prepareDirectJewelryImage(file, 1024);
+          return api.uploadImage(directUrl);
+        })
+      );
+      const untouchedUrls = untouchedUploads.map((u) => u.url);
+
+      const result = await processNoisyJewelryImage(files[0], {
         backdrop,
         enhanceLuster,
         onStage: (stage) => setAiStatus(stage),
       });
+
       setOriginalPreview(result.originalDataUrl);
       setCutoutDataUrl(result.cutoutDataUrl);
       setStudioDataUrl(result.studioDataUrl);
       setUsedAiSeg(result.usedAiSegmentation);
+      setAiOriginalUploadedUrl(untouchedUrls[0]);
+      setAiTargetSlotUrl(untouchedUrls[0]);
+      setAiApproved(false);
 
-      setAiStatus('Uploading clean studio image to cloud storage...');
-      const [studioUpload, cutoutUpload] = await Promise.all([
-        api.uploadImage(result.studioDataUrl),
-        api.uploadImage(result.cutoutDataUrl),
-      ]);
+      // Keep untouched original in the item until the admin reviews & explicitly approves the AI studio preview
+      setForm((f) => {
+        const combined = Array.from(new Set([...f.galleryImages, ...untouchedUrls].filter(Boolean)));
+        const nextCover = f.coverImageUrl || combined[0] || '';
+        const ordered = nextCover
+          ? [nextCover, ...combined.filter((u) => u !== nextCover)]
+          : combined;
+        return {
+          ...f,
+          coverImageUrl: ordered[0] || '',
+          galleryImages: ordered,
+        };
+      });
 
-      setForm((f) => ({
-        ...f,
-        coverImageUrl: studioUpload.url,
-        cutoutImageUrl: cutoutUpload.url,
-        galleryImages:
-          f.galleryImages.length > 0
-            ? [studioUpload.url, ...f.galleryImages.slice(1)]
-            : [studioUpload.url],
-      }));
       setAiStatus(null);
       setAudiencePrompted(true);
-      showToast('AI cleaned background! Confirm Men / Women / Kids collection.');
+      showToast('Original kept safely & AI Studio preview ready! Compare and click Approve to apply.');
     } catch (err: any) {
       setAiStatus(null);
       showToast(`Image error: ${err?.message || 'Failed to process image'}`);
     }
   };
 
+  const handleApproveAiEnhanced = async () => {
+    if (!studioDataUrl || !cutoutDataUrl) return;
+    setApplyingAi(true);
+    setAiStatus('Saving approved AI studio image...');
+    try {
+      const [studioUpload, cutoutUpload] = await Promise.all([
+        api.uploadImage(studioDataUrl),
+        api.uploadImage(cutoutDataUrl),
+      ]);
+      const targetUrl = aiTargetSlotUrl || form.galleryImages[0] || form.coverImageUrl;
+      setForm((f) => {
+        const baseGallery =
+          f.galleryImages.length > 0 ? f.galleryImages : f.coverImageUrl ? [f.coverImageUrl] : [];
+        let replaced = false;
+        const mapped = baseGallery.map((url) => {
+          if (!replaced && url === targetUrl) {
+            replaced = true;
+            return studioUpload.url;
+          }
+          return url;
+        });
+        const nextGallery = replaced ? mapped : [studioUpload.url, ...mapped];
+        const clean = Array.from(new Set(nextGallery.filter(Boolean)));
+        const nextCover =
+          f.coverImageUrl === targetUrl || !f.coverImageUrl ? studioUpload.url : clean[0] || studioUpload.url;
+        return {
+          ...f,
+          coverImageUrl: nextCover,
+          cutoutImageUrl: cutoutUpload.url,
+          galleryImages: clean,
+        };
+      });
+      setAiTargetSlotUrl(studioUpload.url);
+      setAiApproved(true);
+      showToast('AI Studio enhanced image approved & applied!');
+    } catch (err: any) {
+      showToast(`Failed to apply AI image: ${err?.message || 'Error'}`);
+    } finally {
+      setAiStatus(null);
+      setApplyingAi(false);
+    }
+  };
+
+  const handleUseOriginalUntouched = () => {
+    if (!aiOriginalUploadedUrl) return;
+    const prevTarget = aiTargetSlotUrl;
+    setForm((f) => {
+      const baseGallery =
+        f.galleryImages.length > 0 ? f.galleryImages : f.coverImageUrl ? [f.coverImageUrl] : [];
+      let restored = false;
+      const mapped = baseGallery.map((url) => {
+        if (!restored && prevTarget && url === prevTarget) {
+          restored = true;
+          return aiOriginalUploadedUrl;
+        }
+        return url;
+      });
+      const clean = Array.from(
+        new Set((restored ? mapped : [aiOriginalUploadedUrl, ...mapped]).filter(Boolean))
+      );
+      const nextCover =
+        prevTarget && f.coverImageUrl === prevTarget ? aiOriginalUploadedUrl : clean[0] || aiOriginalUploadedUrl;
+      return {
+        ...f,
+        coverImageUrl: nextCover,
+        cutoutImageUrl: null,
+        galleryImages: clean,
+      };
+    });
+    setAiTargetSlotUrl(aiOriginalUploadedUrl);
+    setAiApproved(false);
+    showToast('Using untouched original photo.');
+  };
+
   const handleRecomposite = async (nextBackdrop: StudioBackdrop, nextLuster: boolean) => {
     setBackdrop(nextBackdrop);
     setEnhanceLuster(nextLuster);
     if (!cutoutDataUrl) return;
-    setAiStatus('Updating studio backdrop...');
+    setAiStatus('Updating AI preview...');
     try {
       const updatedStudio = await compositeStudioImage(cutoutDataUrl, nextBackdrop, nextLuster);
       setStudioDataUrl(updatedStudio);
-      const uploaded = await api.uploadImage(updatedStudio);
-      setForm((f) => ({
-        ...f,
-        coverImageUrl: uploaded.url,
-        galleryImages: [uploaded.url, ...f.galleryImages.slice(1)],
-      }));
+      setAiApproved(false);
+      showToast('Preview updated — click Approve to apply.');
     } finally {
       setAiStatus(null);
     }
@@ -434,37 +579,85 @@ export function AdminPortal({
     if (files.length === 0) return;
     setUploadingGallery(true);
     try {
-      setAiStatus(
-        uploadMode === 'direct'
-          ? `Uploading ${files.length} gallery photo(s)...`
-          : 'Processing AI studio gallery photos...'
-      );
+      setAiStatus(`Uploading ${files.length} photo(s)...`);
       const urls = await Promise.all(
         files.map(async (file) => {
-          if (uploadMode === 'direct') {
-            const directUrl = await prepareDirectJewelryImage(file);
-            const uploaded = await api.uploadImage(directUrl);
-            return uploaded.url;
-          }
-          const res = await processNoisyJewelryImage(file, {
-            backdrop,
-            enhanceLuster,
-            onStage: (stage) => setAiStatus(stage),
-          });
-          const uploaded = await api.uploadImage(res.studioDataUrl);
+          const directUrl = await prepareDirectJewelryImage(file);
+          const uploaded = await api.uploadImage(directUrl);
           return uploaded.url;
         })
       );
-      setForm((f) => ({
-        ...f,
-        galleryImages: [...f.galleryImages, ...urls],
-      }));
+      setForm((f) => {
+        const clean = Array.from(new Set([...f.galleryImages, ...urls].filter(Boolean)));
+        return {
+          ...f,
+          coverImageUrl: f.coverImageUrl || clean[0] || '',
+          galleryImages: clean,
+        };
+      });
       showToast(`Added ${urls.length} gallery image(s).`);
     } catch (err: any) {
       showToast(`Gallery upload error: ${err?.message}`);
     } finally {
       setAiStatus(null);
       setUploadingGallery(false);
+    }
+  };
+
+  const handleReplaceGalleryImage = async (idx: number, file?: File) => {
+    if (!file) return;
+    setReplacingGalleryIdx(idx);
+    try {
+      const directUrl = await prepareDirectJewelryImage(file);
+      const uploaded = await api.uploadImage(directUrl);
+      const oldUrl = form.galleryImages[idx];
+      const nextGallery = form.galleryImages.map((u, i) => (i === idx ? uploaded.url : u));
+      syncGalleryState(nextGallery, {
+        coverImageUrl: idx === 0 || form.coverImageUrl === oldUrl ? uploaded.url : form.coverImageUrl,
+      });
+      if (idx === 0) setStudioDataUrl(uploaded.url);
+      showToast(`Replaced image #${idx + 1}.`);
+    } catch (err: any) {
+      showToast(`Replace failed: ${err?.message || 'Error'}`);
+    } finally {
+      setReplacingGalleryIdx(null);
+    }
+  };
+
+  const handleMoveGalleryImage = (idx: number, delta: -1 | 1) => {
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= form.galleryImages.length) return;
+    const nextGallery = [...form.galleryImages];
+    const [moved] = nextGallery.splice(idx, 1);
+    nextGallery.splice(targetIdx, 0, moved);
+    syncGalleryState(nextGallery, { coverImageUrl: nextGallery[0] || '' });
+    if (nextGallery[0]) setStudioDataUrl(nextGallery[0]);
+  };
+
+  const handleSetPrimaryImage = (idx: number) => {
+    if (idx <= 0 || idx >= form.galleryImages.length) return;
+    const selected = form.galleryImages[idx];
+    const nextGallery = [selected, ...form.galleryImages.filter((_, i) => i !== idx)];
+    syncGalleryState(nextGallery, { coverImageUrl: selected });
+    setStudioDataUrl(selected);
+    showToast('Updated primary cover photo!');
+  };
+
+  const handleRemoveGalleryImage = (idx: number) => {
+    const removedUrl = form.galleryImages[idx];
+    const nextGallery = form.galleryImages.filter((_, i) => i !== idx);
+    const nextCover =
+      idx === 0 || form.coverImageUrl === removedUrl ? nextGallery[0] || '' : form.coverImageUrl;
+    syncGalleryState(nextGallery, { coverImageUrl: nextCover });
+    if (nextGallery.length === 0) {
+      setOriginalPreview(null);
+      setCutoutDataUrl(null);
+      setStudioDataUrl(null);
+      setAiOriginalUploadedUrl(null);
+      setAiTargetSlotUrl(null);
+      setAiApproved(false);
+    } else if (idx === 0) {
+      setStudioDataUrl(nextGallery[0]);
     }
   };
 
@@ -524,18 +717,23 @@ export function AdminPortal({
         featured: form.featured,
       };
       if (editingId) {
-        await api.updateItem(editingId, payload);
-        showToast('Item updated and form reset to Nil!');
+        const updated = await api.updateItem(editingId, payload);
+        onItemsUpdated?.(items.map((it) => (it.id === editingId ? updated : it)));
+        showToast('Item updated and synced live!');
       } else {
-        await api.createItem(payload);
+        const created = await api.createItem(payload);
+        onItemsUpdated?.([created, ...items]);
         showToast('Published live! Form reset to Nil for your next item.');
       }
-      await onDataChanged();
+      void onDataChanged();
       setEditingId(null);
       setForm(createEmptyFormState());
       setOriginalPreview(null);
       setCutoutDataUrl(null);
       setStudioDataUrl(null);
+      setAiOriginalUploadedUrl(null);
+      setAiTargetSlotUrl(null);
+      setAiApproved(false);
       setUsedAiSeg(null);
       setAudiencePrompted(false);
     } catch (err: any) {
@@ -546,12 +744,23 @@ export function AdminPortal({
   };
 
   const startEditItem = (item: JewelryItem) => {
+    const matchedCat =
+      categories.find((c) => c.id === item.categoryId) ||
+      categories.find(
+        (c) =>
+          c.name.toLowerCase() === item.category.toLowerCase() &&
+          (item.metalPurity === '999_SILVER' ? c.metalGroup === 'SILVER' : c.metalGroup === 'GOLD')
+      ) ||
+      categories.find((c) => c.name.toLowerCase() === item.category.toLowerCase());
+    const initialGallery = Array.from(
+      new Set([item.coverImageUrl, ...(item.galleryImages || [])].filter(Boolean))
+    );
     setEditingId(item.id);
     setForm({
       sku: item.sku,
       name: item.name,
-      category: item.category,
-      categoryId: item.categoryId,
+      category: matchedCat ? matchedCat.name : item.category,
+      categoryId: matchedCat?.id || item.categoryId,
       metalPurity: item.metalPurity,
       audience: item.audience || 'Women',
       occasion: item.occasion || 'None',
@@ -567,14 +776,18 @@ export function AdminPortal({
       discountValueStr: item.discountValue ? String(item.discountValue) : '',
       description: item.description,
       availability: item.availability,
-      coverImageUrl: item.coverImageUrl,
+      coverImageUrl: initialGallery[0] || item.coverImageUrl,
       cutoutImageUrl: item.cutoutImageUrl,
-      galleryImages: item.galleryImages,
+      galleryImages: initialGallery,
       featured: item.featured,
     });
-    setStudioDataUrl(item.coverImageUrl);
+    setStudioDataUrl(initialGallery[0] || item.coverImageUrl);
     setOriginalPreview(null);
     setCutoutDataUrl(null);
+    setAiOriginalUploadedUrl(null);
+    setAiTargetSlotUrl(null);
+    setAiApproved(false);
+    setUsedAiSeg(null);
     setActiveTab('post');
   };
 
@@ -582,7 +795,8 @@ export function AdminPortal({
     setDeletingId(id);
     try {
       await api.deleteItem(id);
-      await onDataChanged();
+      onItemsUpdated?.(items.filter((it) => it.id !== id));
+      void onDataChanged();
       showToast('Item deleted from catalog.');
     } catch (err: any) {
       showToast(`Delete failed: ${err?.message}`);
@@ -604,8 +818,9 @@ export function AdminPortal({
         setSavingRates(false);
         return;
       }
-      await api.updateRates(payload);
-      await onDataChanged();
+      const nextRates = await api.updateRates(payload);
+      onRatesUpdated?.(nextRates);
+      void onDataChanged();
       showToast("Today's rates updated & all posted items recalculated automatically!");
     } catch (err: any) {
       showToast(`Rate update failed: ${err?.message}`);
@@ -631,8 +846,9 @@ export function AdminPortal({
     e.preventDefault();
     setSavingSettings(true);
     try {
-      await api.updateSettings(settingsEdit);
-      await onDataChanged();
+      const savedSettings = await api.updateSettings(settingsEdit);
+      onSettingsUpdated?.(savedSettings);
+      void onDataChanged();
       showToast('Showroom address & contact details updated!');
     } catch (err: any) {
       showToast(`Settings update failed: ${err?.message}`);
@@ -652,7 +868,8 @@ export function AdminPortal({
         heroSlides: nextVisuals.heroSlides,
       });
       setVisualsEdit(saved);
-      await onDataChanged();
+      onVisualsUpdated?.(saved);
+      void onDataChanged();
       showToast(msg);
     } catch (err: any) {
       showToast(`Visual update failed: ${err?.message}`);
@@ -748,8 +965,19 @@ export function AdminPortal({
     await persistVisualsState(next, 'Hero slide removed.');
   };
 
+  const selectedInvCat = categories.find((c) => c.id === invCategory || c.name === invCategory);
+
   const filteredInventory = items.filter((item) => {
-    const matchCat = invCategory === 'All' || item.category === invCategory;
+    const itemMetalGroup = item.metalPurity === '999_SILVER' ? 'SILVER' : 'GOLD';
+    const matchCat =
+      invCategory === 'All' ||
+      item.categoryId === invCategory ||
+      (selectedInvCat
+        ? item.categoryId === selectedInvCat.id ||
+          (!item.categoryId &&
+            item.category.trim().toLowerCase() === selectedInvCat.name.trim().toLowerCase() &&
+            itemMetalGroup === selectedInvCat.metalGroup)
+        : item.category === invCategory);
     const matchAud = invAudience === 'All' || (item.audience || 'Women') === invAudience;
     const matchCol =
       invCollection === 'All' ||
@@ -809,9 +1037,10 @@ export function AdminPortal({
     }
     setCreatingCat(true);
     try {
-      await api.createCategory({ name: clean, metalGroup: newCatGroup });
+      const created = await api.createCategory({ name: clean, metalGroup: newCatGroup });
       setNewCatName('');
-      await onDataChanged();
+      onCategoriesUpdated?.([...categories, created]);
+      void onDataChanged();
       showToast(`Added "${clean}" under ${newCatGroup === 'GOLD' ? 'Gold' : 'Silver'} Jewellery!`);
     } catch (err: any) {
       showToast(err?.message || 'Unable to create category.');
@@ -828,10 +1057,24 @@ export function AdminPortal({
     }
     setSavingCat(true);
     try {
-      await api.updateCategory(cat.id, { name: clean, metalGroup: cat.metalGroup });
+      const updated = await api.updateCategory(cat.id, { name: clean, metalGroup: cat.metalGroup });
       setEditingCatId(null);
       setEditingCatName('');
-      await onDataChanged();
+      onCategoriesUpdated?.(categories.map((c) => (c.id === cat.id ? updated : c)));
+      const nextItems = items.map((item) => {
+        const belongsById = item.categoryId === cat.id;
+        const belongsByLegacy =
+          !item.categoryId &&
+          item.category.trim().toLowerCase() === cat.name.trim().toLowerCase() &&
+          (item.metalPurity === '999_SILVER' ? 'SILVER' : 'GOLD') === cat.metalGroup;
+        if (!belongsById && !belongsByLegacy) return item;
+        return { ...item, categoryId: cat.id, category: updated.name };
+      });
+      onItemsUpdated?.(nextItems);
+      if (form.categoryId === cat.id || form.category.toLowerCase() === cat.name.toLowerCase()) {
+        setForm((prev) => ({ ...prev, categoryId: cat.id, category: updated.name }));
+      }
+      void onDataChanged();
       showToast(`Renamed category to "${clean}" & synced all products!`);
     } catch (err: any) {
       showToast(err?.message || 'Failed to rename category.');
@@ -857,12 +1100,29 @@ export function AdminPortal({
         deleteCatTarget.cat.id,
         deleteCatTarget.linkedCount > 0 ? reassignTargetId : undefined
       );
+      const deletedCat = deleteCatTarget.cat;
+      const targetCat = categories.find((c) => c.id === reassignTargetId);
       setDeleteCatTarget(null);
-      await onDataChanged();
+      const remainingCategories = categories.filter((c) => c.id !== deletedCat.id);
+      onCategoriesUpdated?.(remainingCategories);
+      if (targetCat) {
+        const reassignedItems = items.map((item) => {
+          const belongsById = item.categoryId === deletedCat.id;
+          const belongsByLegacy =
+            !item.categoryId &&
+            item.category.trim().toLowerCase() === deletedCat.name.trim().toLowerCase() &&
+            (item.metalPurity === '999_SILVER' ? 'SILVER' : 'GOLD') === deletedCat.metalGroup;
+          if (!belongsById && !belongsByLegacy) return item;
+          return { ...item, categoryId: targetCat.id, category: targetCat.name };
+        });
+        onItemsUpdated?.(reassignedItems);
+      }
+      if (invCategory === deletedCat.id) setInvCategory('All');
+      void onDataChanged();
       showToast(
         deleteCatTarget.linkedCount > 0
-          ? `Reassigned ${deleteCatTarget.linkedCount} items & deleted "${deleteCatTarget.cat.name}".`
-          : `Deleted category "${deleteCatTarget.cat.name}".`
+          ? `Reassigned ${deleteCatTarget.linkedCount} items & deleted "${deletedCat.name}".`
+          : `Deleted category "${deletedCat.name}".`
       );
     } catch (err: any) {
       showToast(err?.message || 'Unable to delete category.');
@@ -1077,7 +1337,7 @@ export function AdminPortal({
                 <div>
                   <h2 className="font-display text-2xl font-bold text-[#831B2C] flex items-center gap-2">
                     <Wand2 className="w-5 h-5 text-[#942134]" />
-                    Jewelry Photo Studio
+                    Jewellery Photo Studio
                   </h2>
                   <p className="text-xs text-[#6E3A37] mt-0.5">
                     Choose <strong>Direct Upload</strong> for already-clean photos, or <strong>AI Cleaner</strong> for noisy backgrounds.
@@ -1156,8 +1416,8 @@ export function AdminPortal({
                     {aiStatus
                       ? aiStatus
                       : uploadMode === 'direct'
-                        ? 'Upload Clear Photo Directly'
-                        : 'Upload Noisy Photo for AI Cleaning'}
+                        ? 'Upload 1 or Multiple Clear Photos Directly'
+                        : 'Upload Photo(s) for AI Studio Preview'}
                   </div>
                   <div className="text-[11px] text-[#6E3A37] mt-1">
                     {aiStatus ? (
@@ -1165,13 +1425,14 @@ export function AdminPortal({
                         <Loader2 className="w-3.5 h-3.5 animate-spin" /> Processing...
                       </span>
                     ) : uploadMode === 'direct' ? (
-                      'Uploads original photo as-is with high quality'
+                      'Select one or multiple images at once — uploads as-is in high quality'
                     ) : (
-                      'AI removes noisy background & places on clean studio backdrop'
+                      'Keeps original untouched & shows side-by-side AI backdrop preview for your approval'
                     )}
                   </div>
                   <input
                     type="file"
+                    multiple
                     accept="image/*"
                     onChange={handleCoverUpload}
                     disabled={Boolean(aiStatus)}
@@ -1179,45 +1440,107 @@ export function AdminPortal({
                   />
                 </label>
 
-                {/* Preview */}
+                {/* Preview & AI Studio Comparison Approval */}
                 {(studioDataUrl || form.coverImageUrl) && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold text-[#831B2C]">
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#831B2C]">
                       <span>
-                        {originalPreview ? 'Before vs. AI Studio Result' : 'Cover Photo Preview'}
+                        {originalPreview ? 'Compare: Original vs. AI Studio Preview' : 'Primary Cover Preview'}
                       </span>
-                      {usedAiSeg !== null && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-800 text-[#F5E8D5]">
-                          {usedAiSeg ? 'AI Background Removed' : 'Studio Enhanced'}
+                      {originalPreview && usedAiSeg !== null && (
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                            aiApproved
+                              ? 'bg-emerald-800 text-[#F5E8D5]'
+                              : 'bg-[#C89B42]/30 text-[#521621] border border-[#C89B42]'
+                          }`}
+                        >
+                          {aiApproved
+                            ? 'AI Enhanced Approved'
+                            : usedAiSeg
+                              ? 'Pending Approval (Original Active)'
+                              : 'Preview Ready (Original Active)'}
                         </span>
                       )}
                     </div>
                     <div className={`grid gap-3 ${originalPreview ? 'grid-cols-2' : 'grid-cols-1'}`}>
                       {originalPreview && (
                         <div className="space-y-1">
-                          <div className="aspect-square rounded-xl overflow-hidden border border-[#C89B42]/50 bg-[#EAD5B8]">
+                          <div
+                            className={`aspect-square rounded-xl overflow-hidden border-2 bg-[#EAD5B8] ${
+                              !aiApproved ? 'border-[#942134] ring-2 ring-[#C89B42]/60' : 'border-[#C89B42]/50'
+                            }`}
+                          >
                             <img
                               src={originalPreview}
-                              alt="Original noisy"
+                              alt="Original untouched"
                               className="w-full h-full object-cover"
                             />
                           </div>
-                          <div className="text-[10px] text-center text-[#6E3A37]">Original Upload</div>
+                          <div className="text-[10px] text-center font-semibold text-[#521621]">
+                            Original (Untouched) {!aiApproved ? '• Active' : ''}
+                          </div>
                         </div>
                       )}
                       <div className="space-y-1">
-                        <div className="aspect-square rounded-xl overflow-hidden border border-[#C89B42] bg-[#EAD5B8]">
+                        <div
+                          className={`aspect-square rounded-xl overflow-hidden border-2 bg-[#EAD5B8] ${
+                            originalPreview && aiApproved
+                              ? 'border-emerald-700 ring-2 ring-emerald-500/40'
+                              : 'border-[#C89B42]'
+                          }`}
+                        >
                           <img
-                            src={studioDataUrl || form.coverImageUrl}
+                            src={originalPreview ? studioDataUrl || form.coverImageUrl : form.coverImageUrl || studioDataUrl || ''}
                             alt="Uploaded preview"
+                            onError={(e) => {
+                              e.currentTarget.src = '/images/kasu-haram.svg';
+                            }}
                             className="w-full h-full object-cover"
                           />
                         </div>
                         <div className="text-[10px] text-center font-bold text-[#942134]">
-                          Customer Storefront View
+                          {originalPreview
+                            ? aiApproved
+                              ? 'AI Studio Enhanced • Active'
+                              : 'AI Studio Preview (Design & Colour Unchanged)'
+                            : 'Customer Storefront View'}
                         </div>
                       </div>
                     </div>
+
+                    {originalPreview && studioDataUrl && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={applyingAi}
+                          onClick={handleApproveAiEnhanced}
+                          className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                            aiApproved
+                              ? 'bg-emerald-800 text-[#F5E8D5] shadow-sm'
+                              : 'bg-[#942134] hover:bg-[#831B2C] text-[#F5E8D5] shadow-sm'
+                          } disabled:opacity-60`}
+                        >
+                          {applyingAi ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          {aiApproved ? 'Approved & Applied' : 'Approve Enhanced Image'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleUseOriginalUntouched}
+                          className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            !aiApproved
+                              ? 'bg-[#EAD5B8] border-[#942134] text-[#831B2C]'
+                              : 'bg-[#F5E8D5] border-[#C89B42]/70 text-[#521621] hover:bg-[#EAD5B8]'
+                          }`}
+                        >
+                          Keep Original Untouched
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1260,11 +1583,11 @@ export function AdminPortal({
                   </div>
                 </div>
 
-                {/* Additional Gallery Photos */}
-                <div className="pt-2 border-t border-[#C89B42]/40 space-y-2">
-                  <div className="flex items-center justify-between">
+                {/* Gallery Photos Manager (Multiple, Preview, Cover Select, Reorder, Replace, Remove) */}
+                <div className="pt-2 border-t border-[#C89B42]/40 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#831B2C]">
-                      Extra Gallery Angles ({form.galleryImages.length})
+                      Product Images ({form.galleryImages.length})
                     </span>
                     <label className="text-xs font-bold text-[#942134] hover:underline cursor-pointer inline-flex items-center gap-1">
                       {uploadingGallery ? (
@@ -1284,29 +1607,106 @@ export function AdminPortal({
                   </div>
 
                   {form.galleryImages.length > 0 && (
-                    <div className="flex gap-2 overflow-x-auto pb-1">
-                      {form.galleryImages.map((url, idx) => (
-                        <div
-                          key={url + idx}
-                          className="relative w-16 h-16 shrink-0 rounded-xl overflow-hidden border border-[#C89B42]"
-                        >
-                          <img src={url} alt="" className="w-full h-full object-cover" />
-                          {idx > 0 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setForm((f) => ({
-                                  ...f,
-                                  galleryImages: f.galleryImages.filter((_, i) => i !== idx),
-                                }))
-                              }
-                              className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 text-[#F2E2C9] flex items-center justify-center cursor-pointer"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {form.galleryImages.map((url, idx) => {
+                        const isCover = idx === 0;
+                        const isReplacing = replacingGalleryIdx === idx;
+                        return (
+                          <div
+                            key={`${url}-${idx}`}
+                            className={`rounded-xl overflow-hidden border bg-[#EFE0C6] flex flex-col ${
+                              isCover ? 'border-[#942134] ring-1 ring-[#C89B42]' : 'border-[#C89B42]/70'
+                            }`}
+                          >
+                            <div className="relative aspect-square bg-[#EAD5B8]">
+                              <img
+                                src={url}
+                                alt={`Product preview ${idx + 1}`}
+                                onError={(e) => {
+                                  e.currentTarget.src = '/images/kasu-haram.svg';
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                              <span
+                                className={`absolute top-1.5 left-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full shadow-xs ${
+                                  isCover
+                                    ? 'bg-[#942134] text-[#F5E8D5]'
+                                    : 'bg-black/65 text-[#F5E8D5]'
+                                }`}
+                              >
+                                {isCover ? 'Cover' : `#${idx + 1}`}
+                              </span>
+                              <button
+                                type="button"
+                                title="Remove image"
+                                onClick={() => handleRemoveGalleryImage(idx)}
+                                className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/75 hover:bg-[#942134] text-[#F2E2C9] flex items-center justify-center cursor-pointer transition"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="p-1.5 flex flex-wrap items-center justify-between gap-1 bg-[#F5E8D5] border-t border-[#C89B42]/40">
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => handleMoveGalleryImage(idx, -1)}
+                                  title="Move left"
+                                  className="p-1 rounded bg-[#EAD5B8] text-[#521621] disabled:opacity-35 hover:bg-[#C89B42]/40 cursor-pointer"
+                                >
+                                  <ArrowLeft className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === form.galleryImages.length - 1}
+                                  onClick={() => handleMoveGalleryImage(idx, 1)}
+                                  title="Move right"
+                                  className="p-1 rounded bg-[#EAD5B8] text-[#521621] disabled:opacity-35 hover:bg-[#C89B42]/40 cursor-pointer"
+                                >
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              </div>
+
+                              <div className="flex items-center gap-1">
+                                {!isCover && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetPrimaryImage(idx)}
+                                    title="Set as Primary Cover"
+                                    className="px-1.5 py-0.5 rounded bg-[#EAD5B8] hover:bg-[#942134] hover:text-[#F5E8D5] text-[#831B2C] text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer transition"
+                                  >
+                                    <Star className="w-2.5 h-2.5" />
+                                    Cover
+                                  </button>
+                                )}
+                                <label
+                                  title="Replace this image"
+                                  className="px-1.5 py-0.5 rounded bg-[#EAD5B8] hover:bg-[#C89B42]/40 text-[#521621] text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                                >
+                                  {isReplacing ? (
+                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  ) : (
+                                    <RefreshCw className="w-2.5 h-2.5" />
+                                  )}
+                                  Replace
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={isReplacing}
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = '';
+                                      handleReplaceGalleryImage(idx, f);
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1742,6 +2142,11 @@ export function AdminPortal({
                       </div>
                     </div>
                   </div>
+                  {!hasMetalPurity(form.metalPurity) && form.makingChargesType === 'percent' && (
+                    <div className="text-[11px] font-semibold text-[#831B2C] bg-[#F5E8D5] border border-[#C89B42]/60 rounded-xl px-3 py-1.5">
+                      Tip: With Metal &amp; Purity set to None, Metal Value is ₹0. Switch Making Charges to ₹ flat or select a Purity to include gold/silver rate pricing.
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -1901,14 +2306,14 @@ export function AdminPortal({
                   <option value="All">All Categories ({items.length})</option>
                   <optgroup label="Gold Jewellery Categories">
                     {goldCategoriesList.map((c) => (
-                      <option key={`inv-${c.id}`} value={c.name}>
+                      <option key={`inv-${c.id}`} value={c.id}>
                         {c.name} ({countItemsInCategory(c)})
                       </option>
                     ))}
                   </optgroup>
                   <optgroup label="Silver Jewellery Categories">
                     {silverCategoriesList.map((c) => (
-                      <option key={`inv-${c.id}`} value={c.name}>
+                      <option key={`inv-${c.id}`} value={c.id}>
                         {c.name} ({countItemsInCategory(c)})
                       </option>
                     ))}
@@ -1942,6 +2347,9 @@ export function AdminPortal({
                     <img
                       src={item.coverImageUrl}
                       alt={item.name}
+                      onError={(e) => {
+                        e.currentTarget.src = '/images/kasu-haram.svg';
+                      }}
                       className="w-20 h-20 rounded-xl object-cover bg-[#EAD5B8] shrink-0"
                     />
                     <div className="min-w-0 flex-1 flex flex-col justify-between">
@@ -2092,6 +2500,10 @@ export function AdminPortal({
                         <img
                           src={currentUrl}
                           alt={c.label}
+                          onError={(e) => {
+                            e.currentTarget.src =
+                              DEFAULT_STOREFRONT_VISUALS.goldCircles[c.label] || '/images/kasu-haram.svg';
+                          }}
                           className="w-full h-full object-cover rounded-full bg-[#EFE0C6]"
                         />
                       </div>
@@ -2163,6 +2575,10 @@ export function AdminPortal({
                         <img
                           src={currentUrl}
                           alt={c.label}
+                          onError={(e) => {
+                            e.currentTarget.src =
+                              DEFAULT_STOREFRONT_VISUALS.silverCircles[c.label] || '/images/silver-payal.svg';
+                          }}
                           className="w-full h-full object-cover rounded-full bg-[#EFE0C6]"
                         />
                       </div>

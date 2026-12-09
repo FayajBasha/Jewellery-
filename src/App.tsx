@@ -30,6 +30,7 @@ const AdminPortal = lazy(() =>
 );
 import { api } from './services/api';
 import {
+  AUDIENCE_OPTIONS,
   COLLECTION_TAGS,
   DEFAULT_CATEGORIES,
   DEFAULT_STOREFRONT_VISUALS,
@@ -63,9 +64,19 @@ function readStoreCache(): CachedStorePayload | null {
     const raw = localStorage.getItem(STORE_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.items) && Array.isArray(parsed.rates)) {
+    if (
+      parsed &&
+      Array.isArray(parsed.items) &&
+      Array.isArray(parsed.rates) &&
+      parsed.settings &&
+      typeof parsed.settings.shopName === 'string' &&
+      parsed.visuals &&
+      typeof parsed.visuals === 'object' &&
+      parsed.visuals.goldCircles
+    ) {
       return parsed as CachedStorePayload;
     }
+    localStorage.removeItem(STORE_CACHE_KEY);
     return null;
   } catch {
     return null;
@@ -228,7 +239,7 @@ const AUDIENCE_CARDS: {
     subtitle: 'Bold 22K Gold Chains, Signet Rings, Heavy Kadas & Watches',
     badge: 'Bold Heritage',
     accent: 'from-[#A32B3E] via-[#912033] to-[#7E1929]',
-    image: '/images/mens-chain.svg',
+    image: '/images/mangalsutra.svg',
     icon: ShieldCheck,
   },
   {
@@ -237,7 +248,7 @@ const AUDIENCE_CARDS: {
     subtitle: 'Baby Gold Bangles, Nazariya Bracelets, Studs & Silver Payals',
     badge: 'Blessings & Gifts',
     accent: 'from-[#942134] via-[#8B1E2E] to-[#781727]',
-    image: '/images/nakshi-bangles.svg',
+    image: '/images/gold-bangles.svg',
     icon: Baby,
   },
 ];
@@ -254,7 +265,7 @@ const OCCASION_VISUALS: Record<
   },
   'Daily Wear': {
     badge: 'Lightweight 22K & 18K',
-    image: '/images/gold-drops.svg',
+    image: '/images/temple-jhumka.svg',
     accent: 'from-[#A32B3E] to-[#8B1E2E]',
     icon: Sparkles,
   },
@@ -266,19 +277,19 @@ const OCCASION_VISUALS: Record<
   },
   'Office & Minimal': {
     badge: 'Modern Sleek',
-    image: '/images/signet-ring.svg',
+    image: '/images/gold-ring.svg',
     accent: 'from-[#A32B3E] to-[#8E1F32]',
     icon: Gem,
   },
   'Temple & Traditional': {
     badge: 'Nakshi Heritage',
-    image: '/images/nakshi-bangles.svg',
+    image: '/images/gold-bangles.svg',
     accent: 'from-[#B24456] to-[#7E1929]',
     icon: Store,
   },
   'Gifting & Pooja': {
     badge: 'Auspicious Pure',
-    image: '/images/silver-kamakshi.svg',
+    image: '/images/silver-pooja.svg',
     accent: 'from-[#9E273B] to-[#8B1E2E]',
     icon: Heart,
   },
@@ -302,6 +313,72 @@ type ActivePage =
 
 function slugifyCategory(text: string) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+function parseCatalogPath(path: string, cats: DynamicCategory[]): CatalogViewConfig {
+  if (!path.startsWith('/category/')) return DEFAULT_CATEGORY_CONFIG;
+  const slug = path.replace('/category/', '').split('/')[0].toLowerCase();
+  if (!slug || slug === 'all') return DEFAULT_CATEGORY_CONFIG;
+  if (slug === 'gold') {
+    return {
+      title: 'All Gold Jewellery',
+      subtitle: '24K, 22K BIS 916 & 18K gold ornaments handcrafted in Tadipatri',
+      metalGroup: 'GOLD',
+      category: 'All',
+      purity: 'All',
+      audience: 'All',
+      occasion: 'All',
+    };
+  }
+  if (slug === 'silver') {
+    return {
+      title: '999 Pure Silver Edit',
+      subtitle: 'Anklets, Jodve, Idols, Pooja Plates & Silver Gifts',
+      metalGroup: 'SILVER',
+      category: 'All',
+      purity: '999_SILVER',
+      audience: 'All',
+      occasion: 'All',
+    };
+  }
+  const audMatch = AUDIENCE_OPTIONS.find((a) => slugifyCategory(a.key) === slug);
+  if (audMatch) {
+    return {
+      title: audMatch.label,
+      subtitle: `Curated ${audMatch.label.toLowerCase()} in 24K, 22K, 18K gold & 999 silver`,
+      metalGroup: 'All',
+      category: 'All',
+      purity: 'All',
+      audience: audMatch.key,
+      occasion: 'All',
+    };
+  }
+  const occMatch = OCCASION_OPTIONS.find((o) => slugifyCategory(o.key) === slug);
+  if (occMatch) {
+    return {
+      title: `${occMatch.key} Collection`,
+      subtitle: occMatch.subtitle,
+      metalGroup: 'All',
+      category: 'All',
+      purity: 'All',
+      audience: 'All',
+      occasion: occMatch.key,
+    };
+  }
+  const catMatch = cats.find((c) => slugifyCategory(c.name) === slug || c.id.toLowerCase() === slug);
+  if (catMatch) {
+    return {
+      title: `${catMatch.metalGroup === 'GOLD' ? 'Gold' : 'Silver'} ${catMatch.name}`,
+      subtitle: `Explore our ${catMatch.name.toLowerCase()} collection • Raza Jewel, Tadipatri`,
+      metalGroup: catMatch.metalGroup,
+      category: catMatch.name,
+      categoryId: catMatch.id,
+      purity: 'All',
+      audience: 'All',
+      occasion: 'All',
+    };
+  }
+  return DEFAULT_CATEGORY_CONFIG;
 }
 
 function readGuestFavorites(): number[] {
@@ -374,7 +451,11 @@ export function App() {
       }
     }
     if (path === '/catalog' || path.startsWith('/category/')) {
-      return { type: 'category', config: DEFAULT_CATEGORY_CONFIG };
+      const initCats =
+        cachedInit?.categories && cachedInit.categories.length > 0
+          ? cachedInit.categories
+          : DEFAULT_CATEGORIES;
+      return { type: 'category', config: parseCatalogPath(path, initCats) };
     }
     return { type: 'home' };
   });
@@ -389,21 +470,107 @@ export function App() {
 
   const initialLoadDone = useRef(false);
   const deepLinkOpenedRef = useRef(false);
+  const lastMutationAtRef = useRef(0);
+  const categoriesRef = useRef(categories);
+  categoriesRef.current = categories;
+  const storeRef = useRef({ items, rates, settings, visuals, categories });
+  storeRef.current = { items, rates, settings, visuals, categories };
+
+  const patchCache = useCallback((partial: Partial<{
+    items: JewelryItem[];
+    rates: MetalRate[];
+    settings: StoreSettings;
+    visuals: StorefrontVisuals;
+    categories: DynamicCategory[];
+  }>) => {
+    lastMutationAtRef.current = Date.now();
+    const cur = storeRef.current;
+    writeStoreCache({
+      items: partial.items ?? cur.items,
+      rates: partial.rates ?? cur.rates,
+      settings: partial.settings ?? cur.settings,
+      visuals: partial.visuals ?? cur.visuals,
+      categories: partial.categories ?? cur.categories,
+    });
+  }, []);
+
+  const handleItemsUpdated = useCallback(
+    (nextItems: JewelryItem[]) => {
+      setItems(nextItems);
+      patchCache({ items: nextItems });
+    },
+    [patchCache],
+  );
+
+  const handleCategoriesUpdated = useCallback(
+    (nextCats: DynamicCategory[]) => {
+      setCategories(nextCats);
+      setActivePage((prev) => {
+        if (prev.type !== 'category' || !prev.config.categoryId) return prev;
+        const matched = nextCats.find((c) => c.id === prev.config.categoryId);
+        if (!matched) return prev;
+        if (matched.name === prev.config.category) return prev;
+        return {
+          ...prev,
+          config: {
+            ...prev.config,
+            category: matched.name,
+            title: `${matched.metalGroup === 'GOLD' ? 'Gold' : 'Silver'} ${matched.name}`,
+          },
+        };
+      });
+      patchCache({ categories: nextCats });
+    },
+    [patchCache],
+  );
+
+  const handleRatesUpdated = useCallback(
+    (nextRates: MetalRate[]) => {
+      setRates(nextRates);
+      patchCache({ rates: nextRates });
+    },
+    [patchCache],
+  );
+
+  const handleSettingsUpdated = useCallback(
+    (nextSettings: StoreSettings) => {
+      setSettings(nextSettings);
+      patchCache({ settings: nextSettings });
+    },
+    [patchCache],
+  );
+
+  const handleVisualsUpdated = useCallback(
+    (nextVisuals: StorefrontVisuals) => {
+      setVisuals(nextVisuals);
+      patchCache({ visuals: nextVisuals });
+    },
+    [patchCache],
+  );
 
   const fetchData = useCallback(async () => {
+    const startedAt = Date.now();
     try {
       setLoadError('');
       const [itemsRes, ratesRes, settingsRes, visualsRes, categoriesRes] = await Promise.all([
         api.getItems(),
         api.getRates(),
         api.getSettings(),
-        api.getVisuals().catch(() => DEFAULT_STOREFRONT_VISUALS),
-        api.getCategories().catch(() => DEFAULT_CATEGORIES),
+        api.getVisuals().catch(() => null),
+        api.getCategories().catch(() => null),
       ]);
+      // Never allow an older in-flight GET or edge replica to overwrite a fresh admin mutation
+      if (lastMutationAtRef.current > startedAt - 10000) {
+        return;
+      }
       setItems(itemsRes);
       setRates(ratesRes);
       setSettings(settingsRes);
-      setVisuals(visualsRes);
+      if (visualsRes) setVisuals(visualsRes);
+      const nextCats =
+        Array.isArray(categoriesRes) && categoriesRes.length > 0
+          ? categoriesRes
+          : storeRef.current.categories;
       if (Array.isArray(categoriesRes) && categoriesRes.length > 0) {
         setCategories(categoriesRes);
       }
@@ -411,8 +578,8 @@ export function App() {
         items: itemsRes,
         rates: ratesRes,
         settings: settingsRes,
-        visuals: visualsRes,
-        categories: categoriesRes,
+        visuals: visualsRes || storeRef.current.visuals,
+        categories: nextCats,
       });
     } catch (err) {
       if (!cachedInit) {
@@ -498,8 +665,11 @@ export function App() {
           return;
         }
       }
-      if (path === '/catalog') {
-        setActivePage({ type: 'category', config: DEFAULT_CATEGORY_CONFIG });
+      if (path === '/catalog' || path.startsWith('/category/')) {
+        setActivePage({
+          type: 'category',
+          config: parseCatalogPath(path, categoriesRef.current),
+        });
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -628,12 +798,13 @@ export function App() {
     [items, favoriteIds],
   );
 
-  const openCircleItem = (circle: CircleItem) => {
+  const openCircleItem = (circle: CircleItem & { categoryId?: string }) => {
     navigateCatalogPage({
       title: `${circle.metalGroup === 'GOLD' ? 'Gold' : 'Silver'} ${circle.label}`,
       subtitle: `${circle.subtitle} • Crafted in Tadipatri Main Bazar`,
       metalGroup: circle.metalGroup,
       category: circle.category,
+      categoryId: circle.categoryId,
       purity: 'All',
       audience: 'All',
       occasion: 'All',
@@ -672,26 +843,45 @@ export function App() {
 
   const syncedGoldCircles = useMemo(() => {
     const goldCats = categories.filter((c) => c.metalGroup === 'GOLD');
-    return GOLD_CIRCLES.map((circle, i) => {
-      const byDefaultId = goldCats.find((c) => c.id === DEFAULT_CATEGORIES[i]?.id);
+    const defaultGolds = DEFAULT_CATEGORIES.filter((c) => c.metalGroup === 'GOLD');
+    return GOLD_CIRCLES.flatMap((circle, i) => {
+      const byDefaultId = goldCats.find((c) => c.id === defaultGolds[i]?.id);
       const byName = goldCats.find((c) => c.name.toLowerCase() === circle.category.toLowerCase());
       const resolved = byDefaultId || byName;
-      return resolved
-        ? { ...circle, label: resolved.name, category: resolved.name, visualKey: circle.label }
-        : { ...circle, visualKey: circle.label };
+      if (resolved) {
+        return [
+          {
+            ...circle,
+            label: resolved.name,
+            category: resolved.name,
+            categoryId: resolved.id,
+            visualKey: circle.label,
+          },
+        ];
+      }
+      return goldCats.length === 0 ? [{ ...circle, visualKey: circle.label }] : [];
     });
   }, [categories]);
 
   const syncedSilverCircles = useMemo(() => {
     const silverCats = categories.filter((c) => c.metalGroup === 'SILVER');
     const defaultSilvers = DEFAULT_CATEGORIES.filter((c) => c.metalGroup === 'SILVER');
-    return SILVER_CIRCLES.map((circle, i) => {
+    return SILVER_CIRCLES.flatMap((circle, i) => {
       const byDefaultId = silverCats.find((c) => c.id === defaultSilvers[i]?.id);
       const byName = silverCats.find((c) => c.name.toLowerCase() === circle.category.toLowerCase());
       const resolved = byDefaultId || byName;
-      return resolved
-        ? { ...circle, label: resolved.name, category: resolved.name, visualKey: circle.label }
-        : { ...circle, visualKey: circle.label };
+      if (resolved) {
+        return [
+          {
+            ...circle,
+            label: resolved.name,
+            category: resolved.name,
+            categoryId: resolved.id,
+            visualKey: circle.label,
+          },
+        ];
+      }
+      return silverCats.length === 0 ? [{ ...circle, visualKey: circle.label }] : [];
     });
   }, [categories]);
 
@@ -712,6 +902,11 @@ export function App() {
           visuals={visuals}
           categories={categories}
           onDataChanged={fetchData}
+          onItemsUpdated={handleItemsUpdated}
+          onCategoriesUpdated={handleCategoriesUpdated}
+          onRatesUpdated={handleRatesUpdated}
+          onSettingsUpdated={handleSettingsUpdated}
+          onVisualsUpdated={handleVisualsUpdated}
         />
       </Suspense>
     );
@@ -776,7 +971,7 @@ export function App() {
                         The Gold Edit 
                       </h2>
                       <p className="text-[11px] sm:text-xs text-[#6E3236]">
-                        Necklace, Chains, Rings, Earrings, Bangles &amp; Harams
+                        {syncedGoldCircles.map((c) => c.label).join(' • ')}
                       </p>
                     </div>
                   </div>
@@ -813,7 +1008,7 @@ export function App() {
                       <div className="relative w-18 h-18 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-br from-[#C99D46] via-[#EBC97D] to-[#A67B28] shadow-md group-hover:shadow-xl transition">
                         <div className="w-full h-full rounded-full overflow-hidden bg-[#EAD5B8] border-2 border-[#942134]/25">
                           <img
-                            src={visuals.goldCircles[circle.label] || visuals.goldCircles[circle.visualKey || ''] || circle.image}
+                            src={visuals?.goldCircles?.[circle.label] || visuals?.goldCircles?.[circle.visualKey || ''] || circle.image}
                             onError={(e) => {
                               if (e.currentTarget.src !== window.location.origin + circle.image) {
                                 e.currentTarget.src = circle.image;
@@ -839,7 +1034,7 @@ export function App() {
 
           {/* Animated Editorial Hero Banner (Disappearing & Scrolling Showcase) */}
           <HeroShowcase
-            slides={visuals.heroSlides}
+            slides={visuals?.heroSlides || []}
             onSelectCategory={(cat: string) =>
               navigateCatalogPage({
                 title: cat === 'All' ? 'Complete Jewellery Catalog' : `${cat} Collection`,
@@ -868,7 +1063,7 @@ export function App() {
                         The Silver Edit 
                       </h3>
                       <p className="text-xs text-[#6E3236]">
-                        Fancy Payal, Payal, Toe Rings, Chains, Pooja Sets &amp; Deepam
+                        {syncedSilverCircles.map((c) => c.label).join(' • ')}
                       </p>
                     </div>
                   </div>
@@ -906,7 +1101,7 @@ export function App() {
                       <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-br from-[#C99D46] via-[#EBC97D] to-[#A67B28] shadow-md group-hover:shadow-xl transition">
                         <div className="w-full h-full rounded-full overflow-hidden bg-[#EAD5B8] border-2 border-[#942134]/25">
                           <img
-                            src={visuals.silverCircles[circle.label] || visuals.silverCircles[circle.visualKey || ''] || circle.image}
+                            src={visuals?.silverCircles?.[circle.label] || visuals?.silverCircles?.[circle.visualKey || ''] || circle.image}
                             onError={(e) => {
                               if (e.currentTarget.src !== window.location.origin + circle.image) {
                                 e.currentTarget.src = circle.image;
@@ -971,8 +1166,14 @@ export function App() {
                           </div>
                           <div className="w-20 h-20 sm:w-24 sm:h-24 shrink-0 rounded-full bg-[#F5E8D5] border-2 border-[#C89B42]/65 p-1 shadow-inner group-hover:scale-105 transition-transform duration-500 overflow-hidden">
                             <img
-                              src={visuals.audienceImages[card.key as 'Women' | 'Men' | 'Kids'] || card.image}
+                              src={visuals?.audienceImages?.[card.key as 'Women' | 'Men' | 'Kids'] || card.image}
                               alt={card.title}
+                              onError={(e) => {
+                                if (!e.currentTarget.dataset.fb) {
+                                  e.currentTarget.dataset.fb = '1';
+                                  e.currentTarget.src = card.image;
+                                }
+                              }}
                               className="w-full h-full object-cover rounded-full"
                             />
                           </div>
@@ -1025,8 +1226,14 @@ export function App() {
                           </span>
                           <div className="w-10 h-10 rounded-full bg-[#F5E8D5] border border-[#C89B42] p-0.5 shrink-0 group-hover:scale-105 transition overflow-hidden">
                             <img
-                              src={visuals.occasionImages[occ.key] || visual.image}
+                              src={visuals?.occasionImages?.[occ.key] || visual.image}
                               alt={occ.key}
+                              onError={(e) => {
+                                if (!e.currentTarget.dataset.fb) {
+                                  e.currentTarget.dataset.fb = '1';
+                                  e.currentTarget.src = visual.image;
+                                }
+                              }}
                               className="w-full h-full object-cover rounded-full"
                             />
                           </div>

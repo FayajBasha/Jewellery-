@@ -501,7 +501,7 @@ export function Header({
                   transition={{ duration: 0.5 }}
                   className="font-script text-[21px] sm:text-[33px] text-[#731624] leading-none pt-0.5 truncate"
                 >
-                  {shopName.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}
+                  {(shopName || 'Raza Jewellers').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}
                 </motion.div>
                 <div className="text-[8px] sm:text-[10px] uppercase tracking-[0.12em] sm:tracking-[0.2em] text-[#8E1F32] font-semibold mt-0.5 truncate">
                   Tadipatri Main Bazar • 916 KDM

@@ -252,9 +252,15 @@ export function ItemDetailModal({
                 }`}
               >
                 <img
-                  src={activeImg}
+                  src={activeImg || '/images/kasu-haram.svg'}
                   alt={item.name}
                   draggable={false}
+                  onError={(e) => {
+                    if (!e.currentTarget.dataset.fb) {
+                      e.currentTarget.dataset.fb = '1';
+                      e.currentTarget.src = '/images/kasu-haram.svg';
+                    }
+                  }}
                   style={{
                     transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
                   }}
@@ -336,7 +342,17 @@ export function ItemDetailModal({
                           : 'border-[#C89B42]/40 opacity-75 hover:opacity-100'
                       }`}
                     >
-                      <img src={url} alt="" className="w-full h-full object-cover" />
+                      <img
+                        src={url || '/images/kasu-haram.svg'}
+                        alt=""
+                        onError={(e) => {
+                          if (!e.currentTarget.dataset.fb) {
+                            e.currentTarget.dataset.fb = '1';
+                            e.currentTarget.src = '/images/kasu-haram.svg';
+                          }
+                        }}
+                        className="w-full h-full object-cover"
+                      />
                     </button>
                   ))}
                 </div>

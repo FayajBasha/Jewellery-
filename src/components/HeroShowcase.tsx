@@ -125,8 +125,14 @@ export function HeroShowcase({ onSelectCategory, slides }: HeroShowcaseProps) {
                     <div className="relative h-full w-full overflow-hidden rounded-[1.35rem] bg-[#EAD5B8]">
                       <motion.img
                         key={current.image}
-                        src={current.image}
+                        src={current.image || '/images/kasu-haram.svg'}
                         alt={current.title}
+                        onError={(e) => {
+                          if (!e.currentTarget.dataset.fb) {
+                            e.currentTarget.dataset.fb = '1';
+                            e.currentTarget.src = '/images/kasu-haram.svg';
+                          }
+                        }}
                         initial={{ scale: shouldReduceMotion ? 1 : 1.04, opacity: 0.85 }}
                         animate={{ scale: 1, opacity: 1 }}
                         transition={{ duration: shouldReduceMotion ? 0 : 0.9, ease: 'easeOut' }}

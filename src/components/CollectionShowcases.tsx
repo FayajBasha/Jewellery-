@@ -2,7 +2,7 @@ import { motion } from 'framer-motion';
 import { ArrowRight, Crown, Flame, Heart, ShieldCheck, Sparkles } from 'lucide-react';
 import type { CollectionTag, JewelryItem } from '../types/jewelry';
 import { COLLECTION_TAGS } from '../types/jewelry';
-import { formatWeight, getHallmarkShortLabel } from '../utils/pricing';
+import { formatWeight, getHallmarkShortLabel, hasMetalPurity } from '../utils/pricing';
 
 interface CollectionShowcasesProps {
   items: JewelryItem[];
@@ -86,8 +86,14 @@ export function CollectionShowcases({
                   >
                     <div className="relative aspect-square bg-[#EAD5B8] overflow-hidden">
                       <img
-                        src={item.coverImageUrl}
+                        src={item.coverImageUrl || '/images/kasu-haram.svg'}
                         alt={item.name}
+                        onError={(e) => {
+                          if (!e.currentTarget.dataset.fb) {
+                            e.currentTarget.dataset.fb = '1';
+                            e.currentTarget.src = '/images/kasu-haram.svg';
+                          }
+                        }}
                         className="w-full h-full object-cover group-hover:scale-108 transition-transform duration-700"
                       />
                       <span className="absolute top-2 left-2 sm:top-3 sm:left-3 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-[#942134] text-[#F5E8D5] text-[9px] sm:text-[10px] font-bold">
@@ -121,10 +127,12 @@ export function CollectionShowcases({
                         <span className="font-mono-num text-[11px] sm:text-sm font-bold text-[#521621]">
                           Net {formatWeight(item.netWeight)}
                         </span>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#942134]/12 text-[9px] sm:text-[11px] font-bold text-[#7A1828]">
-                          <ShieldCheck className="w-3 h-3 text-[#942134]" />
-                          {getHallmarkShortLabel(item.metalPurity)}
-                        </span>
+                        {hasMetalPurity(item.metalPurity) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#942134]/12 text-[9px] sm:text-[11px] font-bold text-[#7A1828]">
+                            <ShieldCheck className="w-3 h-3 text-[#942134]" />
+                            {getHallmarkShortLabel(item.metalPurity)}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </motion.div>
@@ -183,8 +191,14 @@ export function CollectionShowcases({
                   >
                     <div className="relative aspect-square bg-[#EAD5B8] overflow-hidden">
                       <img
-                        src={item.coverImageUrl}
+                        src={item.coverImageUrl || '/images/kasu-haram.svg'}
                         alt={item.name}
+                        onError={(e) => {
+                          if (!e.currentTarget.dataset.fb) {
+                            e.currentTarget.dataset.fb = '1';
+                            e.currentTarget.src = '/images/kasu-haram.svg';
+                          }
+                        }}
                         className="w-full h-full object-cover group-hover:scale-108 transition-transform duration-700"
                       />
                       <span className="absolute top-2 left-2 sm:top-3 sm:left-3 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-[#C89B42] text-[#521621] text-[9px] sm:text-[10px] font-bold">
@@ -218,10 +232,12 @@ export function CollectionShowcases({
                         <span className="font-mono-num text-[11px] sm:text-sm font-bold text-[#521621]">
                           Net {formatWeight(item.netWeight)}
                         </span>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#942134]/12 text-[9px] sm:text-[11px] font-bold text-[#7A1828]">
-                          <ShieldCheck className="w-3 h-3 text-[#942134]" />
-                          {getHallmarkShortLabel(item.metalPurity)}
-                        </span>
+                        {hasMetalPurity(item.metalPurity) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#942134]/12 text-[9px] sm:text-[11px] font-bold text-[#7A1828]">
+                            <ShieldCheck className="w-3 h-3 text-[#942134]" />
+                            {getHallmarkShortLabel(item.metalPurity)}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </motion.div>
@@ -280,8 +296,14 @@ export function CollectionShowcases({
                   >
                     <div className="relative aspect-square bg-[#DFC39D] overflow-hidden">
                       <img
-                        src={item.coverImageUrl}
+                        src={item.coverImageUrl || '/images/kasu-haram.svg'}
                         alt={item.name}
+                        onError={(e) => {
+                          if (!e.currentTarget.dataset.fb) {
+                            e.currentTarget.dataset.fb = '1';
+                            e.currentTarget.src = '/images/kasu-haram.svg';
+                          }
+                        }}
                         className="w-full h-full object-cover group-hover:scale-108 transition-transform duration-700"
                       />
                       <span className="absolute top-2 left-2 sm:top-3 sm:left-3 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-[#C89B42] text-[#521621] text-[9px] sm:text-[10px] font-bold">
@@ -315,10 +337,12 @@ export function CollectionShowcases({
                         <span className="font-mono-num text-[11px] sm:text-sm font-bold text-[#521621]">
                           Net {formatWeight(item.netWeight)}
                         </span>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#942134]/12 text-[9px] sm:text-[11px] font-bold text-[#7A1828]">
-                          <ShieldCheck className="w-3 h-3 text-[#942134]" />
-                          {getHallmarkShortLabel(item.metalPurity)}
-                        </span>
+                        {hasMetalPurity(item.metalPurity) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#942134]/12 text-[9px] sm:text-[11px] font-bold text-[#7A1828]">
+                            <ShieldCheck className="w-3 h-3 text-[#942134]" />
+                            {getHallmarkShortLabel(item.metalPurity)}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </motion.div>

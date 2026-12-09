@@ -38,9 +38,15 @@ export function JewelryCard({
         className="relative aspect-square bg-[#EAD5B8] overflow-hidden cursor-pointer"
       >
         <img
-          src={item.coverImageUrl}
+          src={item.coverImageUrl || '/images/kasu-haram.svg'}
           alt={item.name}
           loading="lazy"
+          onError={(e) => {
+            if (!e.currentTarget.dataset.fb) {
+              e.currentTarget.dataset.fb = '1';
+              e.currentTarget.src = '/images/kasu-haram.svg';
+            }
+          }}
           className="w-full h-full object-cover group-hover:scale-108 transition-transform duration-700 ease-out"
         />
 

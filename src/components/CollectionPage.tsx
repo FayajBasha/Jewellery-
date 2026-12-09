@@ -90,6 +90,18 @@ export function CollectionPage({
     setOccasionFilter((categoryConfig?.occasion as OccasionType) || 'All');
   }, [categoryConfig]);
 
+  // Automatically reflect category renames or deletions without requiring reload
+  useEffect(() => {
+    if (!categoryIdFilter) return;
+    const match = categories.find((c) => c.id === categoryIdFilter);
+    if (match && match.name !== categoryFilter) {
+      setCategoryFilter(match.name);
+    } else if (!match && categories.length > 0 && categoryFilter !== 'All') {
+      setCategoryFilter('All');
+      setCategoryIdFilter(undefined);
+    }
+  }, [categories, categoryIdFilter, categoryFilter]);
+
   const collectionMeta =
     COLLECTION_TAGS.find((c) => c.slug === slug) || COLLECTION_TAGS[0];
 
@@ -106,25 +118,27 @@ export function CollectionPage({
   // Dynamically load Gold / Silver categories from database state
   const availableCategories = useMemo(() => {
     const src = categories.length > 0 ? categories : DEFAULT_CATEGORIES;
-    const dedupe = (arr: DynamicCategory[]) => {
-      const seen = new Set<string>();
-      const res: { id: string; label: string; category: JewelryCategory }[] = [];
-      for (const c of arr) {
-        const key = metalFilter === 'All' ? c.name.toLowerCase() : c.id;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        res.push({ id: c.id, label: c.name, category: c.name });
-      }
-      return res;
-    };
+    const filteredSrc =
+      metalFilter === 'GOLD'
+        ? src.filter((c) => c.metalGroup === 'GOLD')
+        : metalFilter === 'SILVER'
+          ? src.filter((c) => c.metalGroup === 'SILVER')
+          : src;
 
-    if (metalFilter === 'GOLD') {
-      return dedupe(src.filter((c) => c.metalGroup === 'GOLD'));
+    const nameCounts = new Map<string, number>();
+    for (const c of filteredSrc) {
+      const k = c.name.trim().toLowerCase();
+      nameCounts.set(k, (nameCounts.get(k) || 0) + 1);
     }
-    if (metalFilter === 'SILVER') {
-      return dedupe(src.filter((c) => c.metalGroup === 'SILVER'));
-    }
-    return dedupe(src);
+
+    return filteredSrc.map((c) => {
+      const hasDupName = metalFilter === 'All' && (nameCounts.get(c.name.trim().toLowerCase()) || 0) > 1;
+      return {
+        id: c.id,
+        label: hasDupName ? `${c.name} (${c.metalGroup === 'GOLD' ? 'Gold' : 'Silver'})` : c.name,
+        category: c.name as JewelryCategory,
+      };
+    });
   }, [categories, metalFilter]);
 
   const matchesCategory = (itemCat: string, filterCat: string) => {
@@ -163,13 +177,29 @@ export function CollectionPage({
         if (!hasTag) return false;
       }
 
-      const isSilver = item.metalPurity === '999_SILVER';
+      const itemCatObj = categories.find(
+        (c) =>
+          c.id === item.categoryId ||
+          (!item.categoryId && c.name.trim().toLowerCase() === item.category.trim().toLowerCase())
+      );
+      const isSilver =
+        item.metalPurity === '999_SILVER' ||
+        (item.metalPurity === 'NONE' && itemCatObj?.metalGroup === 'SILVER');
       if (metalFilter === 'GOLD' && isSilver) return false;
       if (metalFilter === 'SILVER' && !isSilver) return false;
-      if (categoryFilter !== 'All') {
-        const matchById = categoryIdFilter && item.categoryId === categoryIdFilter;
-        const matchByName = matchesCategory(item.category, categoryFilter);
-        if (!matchById && !matchByName) return false;
+      if (categoryFilter !== 'All' || categoryIdFilter) {
+        const activeCat = categoryIdFilter
+          ? categories.find((c) => c.id === categoryIdFilter)
+          : undefined;
+        const matchById = Boolean(categoryIdFilter && item.categoryId === categoryIdFilter);
+        const matchLegacySameMetal = activeCat
+          ? !item.categoryId &&
+            matchesCategory(item.category, activeCat.name) &&
+            (item.metalPurity === 'NONE' ||
+              (isSilver ? 'SILVER' : 'GOLD') === activeCat.metalGroup)
+          : false;
+        const matchByName = !activeCat && matchesCategory(item.category, categoryFilter);
+        if (!matchById && !matchLegacySameMetal && !matchByName) return false;
       }
       if (purityFilter !== 'All' && item.metalPurity !== purityFilter) return false;
       if (audienceFilter !== 'All' && (item.audience || 'Women') !== audienceFilter) return false;
@@ -198,6 +228,7 @@ export function CollectionPage({
     audienceFilter,
     occasionFilter,
     searchQuery,
+    categories,
     minWeight,
     maxWeight,
     sortBy,
@@ -298,23 +329,28 @@ export function CollectionPage({
             >
               All Items
             </button>
-            {availableCategories.map((catObj) => (
-              <button
-                key={catObj.id}
-                type="button"
-                onClick={() => {
-                  setCategoryFilter(catObj.category);
-                  setCategoryIdFilter(metalFilter === 'All' ? undefined : catObj.id);
-                }}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition ${
-                  categoryFilter === catObj.category
-                    ? 'bg-[#942134] text-[#F2E2C9] shadow-xs'
-                    : 'bg-[#EAD5B8] border border-[#C99D46]/45 text-[#731624] hover:bg-[#F2C7CE]'
-                }`}
-              >
-                {catObj.label}
-              </button>
-            ))}
+            {availableCategories.map((catObj) => {
+              const isActive = categoryIdFilter
+                ? categoryIdFilter === catObj.id
+                : categoryFilter === catObj.category;
+              return (
+                <button
+                  key={catObj.id}
+                  type="button"
+                  onClick={() => {
+                    setCategoryFilter(catObj.category);
+                    setCategoryIdFilter(catObj.id);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition ${
+                    isActive
+                      ? 'bg-[#942134] text-[#F2E2C9] shadow-xs'
+                      : 'bg-[#EAD5B8] border border-[#C99D46]/45 text-[#731624] hover:bg-[#F2C7CE]'
+                  }`}
+                >
+                  {catObj.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>

@@ -190,33 +190,33 @@ function defaultSettings(): StoredSettings {
 function defaultVisuals(): StoredVisuals {
   return {
     goldCircles: {
-      Necklace: "/images/pearl-choker.svg",
-      Chains: "/images/mens-chain.svg",
-      Rings: "/images/signet-ring.svg",
+      Necklace: "/images/bridal-choker.svg",
+      Chains: "/images/mangalsutra.svg",
+      Rings: "/images/gold-ring.svg",
       Earrings: "/images/temple-jhumka.svg",
-      Bangles: "/images/nakshi-bangles.svg",
+      Bangles: "/images/gold-bangles.svg",
       Harams: "/images/kasu-haram.svg",
     },
     silverCircles: {
       "Fancy Payal": "/images/silver-payal.svg",
       Payal: "/images/silver-payal.svg",
       "Toe Rings": "/images/silver-payal.svg",
-      Chains: "/images/mens-chain.svg",
-      "Pooja Sets": "/images/silver-kamakshi.svg",
-      Deepam: "/images/silver-kamakshi.svg",
+      Chains: "/images/mangalsutra.svg",
+      "Pooja Sets": "/images/silver-pooja.svg",
+      Deepam: "/images/silver-pooja.svg",
     },
     audienceImages: {
       Women: "/images/kasu-haram.svg",
-      Men: "/images/mens-chain.svg",
-      Kids: "/images/nakshi-bangles.svg",
+      Men: "/images/mangalsutra.svg",
+      Kids: "/images/gold-bangles.svg",
     },
     occasionImages: {
       "Wedding & Bridal": "/images/kasu-haram.svg",
-      "Daily Wear": "/images/gold-drops.svg",
+      "Daily Wear": "/images/temple-jhumka.svg",
       "Festive & Party": "/images/temple-jhumka.svg",
-      "Office & Minimal": "/images/signet-ring.svg",
-      "Temple & Traditional": "/images/nakshi-bangles.svg",
-      "Gifting & Pooja": "/images/silver-kamakshi.svg",
+      "Office & Minimal": "/images/gold-ring.svg",
+      "Temple & Traditional": "/images/gold-bangles.svg",
+      "Gifting & Pooja": "/images/silver-pooja.svg",
     },
     heroSlides: [
       {
@@ -438,6 +438,27 @@ export async function writeUserFavorites(env: Env, userId: string, favoriteIds: 
   return clean;
 }
 
+const LEGACY_BROKEN_IMAGE_MAP: Record<string, string> = {
+  "/images/pearl-choker.svg": "/images/bridal-choker.svg",
+  "/images/mens-chain.svg": "/images/mangalsutra.svg",
+  "/images/signet-ring.svg": "/images/gold-ring.svg",
+  "/images/nakshi-bangles.svg": "/images/gold-bangles.svg",
+  "/images/silver-kamakshi.svg": "/images/silver-pooja.svg",
+  "/images/gold-drops.svg": "/images/temple-jhumka.svg",
+};
+
+function sanitizeVisualMap(
+  defaults: Record<string, string>,
+  incoming?: Record<string, string>
+): Record<string, string> {
+  const merged = { ...defaults, ...(incoming || {}) };
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(merged)) {
+    out[k] = (v && LEGACY_BROKEN_IMAGE_MAP[v]) || v || defaults[k] || "/images/kasu-haram.svg";
+  }
+  return out;
+}
+
 export async function readVisuals(env: Env): Promise<StoredVisuals> {
   const kv = getKV(env);
   const data = await kv.get<Partial<StoredVisuals>>("visuals.json", "json");
@@ -447,12 +468,17 @@ export async function readVisuals(env: Env): Promise<StoredVisuals> {
     return fallback;
   }
   return {
-    goldCircles: { ...fallback.goldCircles, ...(data.goldCircles || {}) },
-    silverCircles: { ...fallback.silverCircles, ...(data.silverCircles || {}) },
-    audienceImages: { ...fallback.audienceImages, ...(data.audienceImages || {}) },
-    occasionImages: { ...fallback.occasionImages, ...(data.occasionImages || {}) },
+    goldCircles: sanitizeVisualMap(fallback.goldCircles, data.goldCircles),
+    silverCircles: sanitizeVisualMap(fallback.silverCircles, data.silverCircles),
+    audienceImages: sanitizeVisualMap(fallback.audienceImages, data.audienceImages),
+    occasionImages: sanitizeVisualMap(fallback.occasionImages, data.occasionImages),
     heroSlides:
-      Array.isArray(data.heroSlides) && data.heroSlides.length > 0 ? data.heroSlides : fallback.heroSlides,
+      Array.isArray(data.heroSlides) && data.heroSlides.length > 0
+        ? data.heroSlides.map((s) => ({
+            ...s,
+            image: (s.image && LEGACY_BROKEN_IMAGE_MAP[s.image]) || s.image || "/images/kasu-haram.svg",
+          }))
+        : fallback.heroSlides,
     updatedAt: data.updatedAt || fallback.updatedAt,
   };
 }

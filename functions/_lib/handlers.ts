@@ -34,7 +34,8 @@ import {
 } from "./db";
 
 const PUBLIC_CACHE_HEADERS = {
-  "Cache-Control": "public, max-age=15, stale-while-revalidate=60",
+  "Cache-Control": "no-store, no-cache, must-revalidate",
+  "CDN-Cache-Control": "no-store",
 };
 
 function toSlug(metalGroup: "GOLD" | "SILVER", name: string): string {

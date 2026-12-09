@@ -14,7 +14,7 @@ export function SplashIntro({ shopName }: SplashIntroProps) {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const titleCaseName = shopName
+  const titleCaseName = (shopName || 'Raza Jewellers')
     .toLowerCase()
     .replace(/\b\w/g, (c) => c.toUpperCase());
 

@@ -49,7 +49,7 @@ async function handleJson<T>(res: Response): Promise<T> {
 
 export const api = {
   async getCategories(): Promise<DynamicCategory[]> {
-    const res = await fetch('/api/categories');
+    const res = await fetch('/api/categories', { cache: 'no-store' });
     return handleJson<DynamicCategory[]>(res);
   },
 
@@ -91,7 +91,7 @@ export const api = {
   },
 
   async getRates(): Promise<MetalRate[]> {
-    const res = await fetch('/api/rates');
+    const res = await fetch('/api/rates', { cache: 'no-store' });
     return handleJson<MetalRate[]>(res);
   },
 
@@ -105,7 +105,7 @@ export const api = {
   },
 
   async getItems(): Promise<JewelryItem[]> {
-    const res = await fetch('/api/items');
+    const res = await fetch('/api/items', { cache: 'no-store' });
     return handleJson<JewelryItem[]>(res);
   },
 
@@ -136,7 +136,7 @@ export const api = {
   },
 
   async getSettings(): Promise<StoreSettings> {
-    const res = await fetch('/api/settings');
+    const res = await fetch('/api/settings', { cache: 'no-store' });
     return handleJson<StoreSettings>(res);
   },
 
@@ -150,7 +150,7 @@ export const api = {
   },
 
   async getVisuals(): Promise<StorefrontVisuals> {
-    const res = await fetch('/api/visuals');
+    const res = await fetch('/api/visuals', { cache: 'no-store' });
     return handleJson<StorefrontVisuals>(res);
   },
 
