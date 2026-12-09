@@ -385,14 +385,14 @@ export function CollectionPage({
               )}
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-[#6E3A37] hidden sm:inline">
+            <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto">
+              <span className="text-xs text-[#6E3A37] hidden sm:inline shrink-0">
                 <strong className="text-[#942134]">{filteredList.length}</strong> items
               </span>
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as any)}
-                className="px-3 py-2 rounded-xl bg-[#EAD5B8] border border-[#C89B42]/60 text-xs font-semibold text-[#521621]"
+                className="w-full sm:w-auto px-3 py-2 rounded-xl bg-[#EAD5B8] border border-[#C89B42]/60 text-xs font-semibold text-[#521621]"
               >
                 <option value="featured">Featured First</option>
                 <option value="weight_asc">Net Weight: Low to High</option>

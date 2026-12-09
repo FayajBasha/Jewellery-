@@ -167,7 +167,7 @@ export function ShowroomSection({ settings }: ShowroomSectionProps) {
                   <MapPin className="w-3.5 h-3.5 text-[#942134]" />
                   Visit Our Flagship Showroom
                 </div>
-                <h2 className="font-display text-4xl sm:text-5xl font-bold text-[#F5E8D5] mt-3">
+                <h2 className="font-display text-3xl sm:text-5xl font-bold text-[#F5E8D5] mt-3 break-words">
                   {settings.shopName}
                 </h2>
                 <p className="text-[#EBC97D] text-sm sm:text-base mt-1">{settings.tagline}</p>

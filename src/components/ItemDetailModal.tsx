@@ -204,7 +204,7 @@ export function ItemDetailModal({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 bg-[#5C1623]/80 backdrop-blur-sm">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-5 bg-[#5C1623]/80 backdrop-blur-sm">
         <motion.div
           initial={{ opacity: 0, scale: 0.96, y: 12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -279,25 +279,25 @@ export function ItemDetailModal({
               </div>
 
               {/* Clean Zoom In / Zoom Out Controls */}
-              <div className="bg-[#EAD5B8] rounded-2xl p-3 border border-[#C89B42]/50 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+              <div className="bg-[#EAD5B8] rounded-2xl p-2.5 sm:p-3 border border-[#C89B42]/50 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+                  <div className="flex items-center gap-1 sm:gap-1.5">
                     <button
                       type="button"
                       onClick={() => updateZoom(zoom - 0.35)}
                       aria-label="Zoom out"
-                      className="px-3 py-1.5 rounded-full bg-[#F5E8D5] border border-[#C89B42]/50 text-[#831B2C] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#942134] hover:text-[#F5E8D5] transition"
+                      className="px-2.5 sm:px-3 py-1.5 rounded-full bg-[#F5E8D5] border border-[#C89B42]/50 text-[#831B2C] text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#942134] hover:text-[#F5E8D5] transition"
                     >
                       <ZoomOut className="w-3.5 h-3.5" /> Zoom Out
                     </button>
-                    <span className="font-mono-num text-xs font-bold text-[#831B2C] px-1">
+                    <span className="font-mono-num text-[11px] sm:text-xs font-bold text-[#831B2C] px-0.5 sm:px-1">
                       {zoom.toFixed(1)}x
                     </span>
                     <button
                       type="button"
                       onClick={() => updateZoom(zoom + 0.35)}
                       aria-label="Zoom in"
-                      className="px-3 py-1.5 rounded-full bg-[#F5E8D5] border border-[#C89B42]/50 text-[#831B2C] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#942134] hover:text-[#F5E8D5] transition"
+                      className="px-2.5 sm:px-3 py-1.5 rounded-full bg-[#F5E8D5] border border-[#C89B42]/50 text-[#831B2C] text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#942134] hover:text-[#F5E8D5] transition"
                     >
                       <ZoomIn className="w-3.5 h-3.5" /> Zoom In
                     </button>
@@ -306,7 +306,7 @@ export function ItemDetailModal({
                   <button
                     type="button"
                     onClick={() => updateZoom(1)}
-                    className="px-3 py-1.5 rounded-full bg-[#F5E8D5] border border-[#C89B42]/50 text-[#831B2C] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#942134] hover:text-[#F5E8D5] transition"
+                    className="px-2.5 sm:px-3 py-1.5 rounded-full bg-[#F5E8D5] border border-[#C89B42]/50 text-[#831B2C] text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#942134] hover:text-[#F5E8D5] transition"
                   >
                     <RotateCcw className="w-3.5 h-3.5" /> Reset
                   </button>
@@ -419,22 +419,22 @@ export function ItemDetailModal({
                     <Sparkles className="w-3.5 h-3.5 text-[#EBC97D]" />
                   </div>
 
-                  <div className="p-4 grid grid-cols-3 gap-2.5 text-center">
-                    <div className="bg-[#F5E8D5] rounded-xl p-3 border border-[#C89B42]/45">
-                      <div className="text-[11px] text-[#6E3A37] font-medium">Gross Weight</div>
-                      <div className="font-mono-num font-bold text-[#521621] text-sm sm:text-base mt-0.5">
+                  <div className="p-2.5 sm:p-4 grid grid-cols-3 gap-1.5 sm:gap-2.5 text-center">
+                    <div className="bg-[#F5E8D5] rounded-xl p-2 sm:p-3 border border-[#C89B42]/45 min-w-0">
+                      <div className="text-[10px] sm:text-[11px] text-[#6E3A37] font-medium truncate">Gross Weight</div>
+                      <div className="font-mono-num font-bold text-[#521621] text-xs sm:text-base mt-0.5 whitespace-nowrap">
                         {formatWeight(item.grossWeight)}
                       </div>
                     </div>
-                    <div className="bg-[#F5E8D5] rounded-xl p-3 border border-[#C89B42]/45">
-                      <div className="text-[11px] text-[#6E3A37] font-medium">Stone Weight</div>
-                      <div className="font-mono-num font-bold text-[#521621] text-sm sm:text-base mt-0.5">
+                    <div className="bg-[#F5E8D5] rounded-xl p-2 sm:p-3 border border-[#C89B42]/45 min-w-0">
+                      <div className="text-[10px] sm:text-[11px] text-[#6E3A37] font-medium truncate">Stone Weight</div>
+                      <div className="font-mono-num font-bold text-[#521621] text-xs sm:text-base mt-0.5 whitespace-nowrap">
                         {formatWeight(item.stoneWeight)}
                       </div>
                     </div>
-                    <div className="bg-[#942134] rounded-xl p-3 border border-[#C89B42]">
-                      <div className="text-[11px] text-[#EBC97D] font-semibold">Net Weight</div>
-                      <div className="font-mono-num font-bold text-[#F5E8D5] text-sm sm:text-base mt-0.5">
+                    <div className="bg-[#942134] rounded-xl p-2 sm:p-3 border border-[#C89B42] min-w-0">
+                      <div className="text-[10px] sm:text-[11px] text-[#EBC97D] font-semibold truncate">Net Weight</div>
+                      <div className="font-mono-num font-bold text-[#F5E8D5] text-xs sm:text-base mt-0.5 whitespace-nowrap">
                         {formatWeight(computedNetWeight)}
                       </div>
                     </div>
@@ -454,7 +454,7 @@ export function ItemDetailModal({
                   WhatsApp Enquiry Now (To Showroom Owner)
                 </a>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 sm:gap-2.5">
                   <button
                     type="button"
                     onClick={() => onToggleFavorite(item)}
@@ -464,7 +464,7 @@ export function ItemDetailModal({
                         : 'bg-[#942134] text-[#F5E8D5] hover:bg-[#831B2C]'
                     }`}
                   >
-                    <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+                    <Heart className={`w-4 h-4 shrink-0 ${isFavorite ? 'fill-current' : ''}`} />
                     {isFavorite ? 'Saved' : 'Add to Favourites'}
                   </button>
 
@@ -473,7 +473,7 @@ export function ItemDetailModal({
                     onClick={handleShareToFriends}
                     className="py-2.5 px-3 rounded-full border-2 border-[#C89B42] bg-[#EAD5B8] hover:bg-[#DFC39D] text-[#731624] font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
-                    <Share2 className="w-4 h-4 text-[#942134]" />
+                    <Share2 className="w-4 h-4 shrink-0 text-[#942134]" />
                     {shareCopied ? 'Link Copied!' : 'Share with Friends'}
                   </button>
                 </div>
@@ -502,7 +502,7 @@ export function ItemDetailModal({
                     <span>{itemShareLink}</span>
                     <ExternalLink className="w-3 h-3 shrink-0" />
                   </a>
-                  <div className="grid grid-cols-4 gap-1.5 pt-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
                     <a
                       href={whatsappFriendShareUrl}
                       target="_blank"

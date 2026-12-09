@@ -961,12 +961,12 @@ export function App() {
           <section className="py-5 sm:py-7 bg-gradient-to-b from-[#E4C2BC] via-[#EAD5B8] to-[#DFC39D] border-b border-[#C99D46]/45">
             <div className="max-w-7xl mx-auto px-3 sm:px-6">
               <div className="rounded-3xl bg-[#EAD5B8] border border-[#C99D46]/55 p-4 sm:p-5 shadow-sm">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#942134] border border-[#E7C882] text-[#EBC97D] flex items-center justify-center shadow-sm">
+                <div className="flex flex-wrap min-[360px]:flex-nowrap items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full bg-[#942134] border border-[#E7C882] text-[#EBC97D] flex items-center justify-center shadow-sm">
                       <Gem className="w-4 h-4" />
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <h2 className="font-display text-lg sm:text-2xl font-bold text-[#731624]">
                         The Gold Edit 
                       </h2>
@@ -987,13 +987,13 @@ export function App() {
                         occasion: 'All',
                       })
                     }
-                    className="text-xs font-bold text-[#7A1828] hover:text-[#731624] flex items-center gap-1 bg-[#E3BDB7] px-3 py-1.5 rounded-full border border-[#C99D46]/50 transition shrink-0"
+                    className="text-xs font-bold text-[#7A1828] hover:text-[#731624] flex items-center gap-1 bg-[#E3BDB7] px-3 py-1.5 rounded-full border border-[#C99D46]/50 transition shrink-0 whitespace-nowrap"
                   >
                     All Gold <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 sm:gap-5">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 sm:gap-5">
                   {syncedGoldCircles.map((circle, idx) => (
                     <motion.button
                       key={`gold-${circle.label}`}
@@ -1003,9 +1003,9 @@ export function App() {
                       transition={{ delay: idx * 0.04, duration: 0.3 }}
                       whileHover={{ y: -4 }}
                       whileTap={{ scale: 0.96 }}
-                      className="group flex flex-col items-center text-center focus:outline-none"
+                      className="group flex flex-col items-center text-center focus:outline-none min-w-0"
                     >
-                      <div className="relative w-18 h-18 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-br from-[#C99D46] via-[#EBC97D] to-[#A67B28] shadow-md group-hover:shadow-xl transition">
+                      <div className="relative w-16 h-16 min-[360px]:w-18 min-[360px]:h-18 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-br from-[#C99D46] via-[#EBC97D] to-[#A67B28] shadow-md group-hover:shadow-xl transition">
                         <div className="w-full h-full rounded-full overflow-hidden bg-[#EAD5B8] border-2 border-[#942134]/25">
                           <img
                             src={visuals?.goldCircles?.[circle.label] || visuals?.goldCircles?.[circle.visualKey || ''] || circle.image}
@@ -1053,16 +1053,16 @@ export function App() {
             <div className="max-w-7xl mx-auto px-3 sm:px-6 space-y-10">
               {/* 2. The Silver Edit - Circular Grid (Exact 6 Categories, No Horizontal Scroll) */}
               <div className="rounded-3xl bg-[#E3BDB7]/75 border border-[#C99D46]/50 p-4 sm:p-6 shadow-sm">
-                <div className="flex items-center justify-between mb-5">
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-9 h-9 rounded-full bg-[#8E1F32] border border-[#E7C882] text-[#EBC97D] flex items-center justify-center shadow-sm">
+                <div className="flex flex-wrap min-[360px]:flex-nowrap items-center justify-between gap-2 mb-5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full bg-[#8E1F32] border border-[#E7C882] text-[#EBC97D] flex items-center justify-center shadow-sm">
                       <Sparkles className="w-4 h-4" />
                     </span>
-                    <div>
-                      <h3 className="font-display text-xl sm:text-2xl font-bold text-[#731624]">
+                    <div className="min-w-0">
+                      <h3 className="font-display text-lg sm:text-2xl font-bold text-[#731624]">
                         The Silver Edit 
                       </h3>
-                      <p className="text-xs text-[#6E3236]">
+                      <p className="text-[11px] sm:text-xs text-[#6E3236]">
                         {syncedSilverCircles.map((c) => c.label).join(' • ')}
                       </p>
                     </div>
@@ -1079,13 +1079,13 @@ export function App() {
                         occasion: 'All',
                       })
                     }
-                    className="text-xs font-bold text-[#7A1828] hover:text-[#731624] flex items-center gap-1 bg-[#EAD5B8] px-3 py-1.5 rounded-full border border-[#C99D46]/45 transition shrink-0"
+                    className="text-xs font-bold text-[#7A1828] hover:text-[#731624] flex items-center gap-1 bg-[#EAD5B8] px-3 py-1.5 rounded-full border border-[#C99D46]/45 transition shrink-0 whitespace-nowrap"
                   >
                     All Silver <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-4 sm:gap-5">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 sm:gap-5">
                   {syncedSilverCircles.map((circle, idx) => (
                     <motion.button
                       key={`silver-${circle.label}`}
@@ -1096,9 +1096,9 @@ export function App() {
                       transition={{ delay: idx * 0.04, duration: 0.35 }}
                       whileHover={{ y: -4 }}
                       whileTap={{ scale: 0.96 }}
-                      className="group flex flex-col items-center text-center focus:outline-none"
+                      className="group flex flex-col items-center text-center focus:outline-none min-w-0"
                     >
-                      <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-br from-[#C99D46] via-[#EBC97D] to-[#A67B28] shadow-md group-hover:shadow-xl transition">
+                      <div className="relative w-16 h-16 min-[360px]:w-18 min-[360px]:h-18 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-br from-[#C99D46] via-[#EBC97D] to-[#A67B28] shadow-md group-hover:shadow-xl transition">
                         <div className="w-full h-full rounded-full overflow-hidden bg-[#EAD5B8] border-2 border-[#942134]/25">
                           <img
                             src={visuals?.silverCircles?.[circle.label] || visuals?.silverCircles?.[circle.visualKey || ''] || circle.image}
@@ -1186,10 +1186,10 @@ export function App() {
 
               {/* Shop by Occasion Grid */}
               <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div>
+                <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 mb-4">
+                  <div className="min-w-0">
                     <h3 className="font-display text-lg sm:text-2xl font-bold text-[#5E1623] flex items-center gap-2">
-                      <span className="w-6 h-0.5 bg-[#C89B42] inline-block" />
+                      <span className="w-6 h-0.5 bg-[#C89B42] inline-block shrink-0" />
                       Shop by Occasion
                     </h3>
                     <p className="text-xs text-[#6E3440] mt-0.5">
@@ -1198,7 +1198,7 @@ export function App() {
                   </div>
                   <button
                     onClick={() => navigateCatalogPage(DEFAULT_CATEGORY_CONFIG)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#942134] hover:bg-[#8B1E2E] text-[#F2E2C9] border border-[#E7C882]/70 text-xs font-bold transition shadow-sm"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#942134] hover:bg-[#8B1E2E] text-[#F2E2C9] border border-[#E7C882]/70 text-xs font-bold transition shadow-sm shrink-0 whitespace-nowrap"
                   >
                     All Jewellery <ArrowRight className="w-3.5 h-3.5 text-[#EBC97D]" />
                   </button>
@@ -1329,10 +1329,10 @@ export function App() {
       )}
 
       {/* Mobile Sticky Bottom Quick Bar (safe-area aware for iPhone & Android nav bars) */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 w-full max-w-full bg-[#E3BDB7]/95 backdrop-blur-md border-t border-[#C99D46]/55 px-1.5 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] flex items-center justify-around shadow-[0_-4px_20px_rgba(142,42,59,0.12)] text-[#521621]">
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30 w-full max-w-full bg-[#E3BDB7]/95 backdrop-blur-md border-t border-[#C99D46]/55 pl-[max(0.25rem,env(safe-area-inset-left))] pr-[max(0.25rem,env(safe-area-inset-right))] pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] flex items-center justify-around shadow-[0_-4px_20px_rgba(142,42,59,0.12)] text-[#521621]">
         <button
           onClick={navigateHome}
-          className={`flex flex-col items-center gap-0.5 text-[9.5px] sm:text-[10px] font-semibold px-1 py-0.5 min-w-0 ${
+          className={`flex flex-col items-center gap-0.5 text-[9px] min-[375px]:text-[10px] font-semibold px-0.5 min-[375px]:px-1 py-0.5 min-w-0 ${
             activePage.type === 'home' ? 'text-[#942134]' : 'text-[#521621]/80'
           }`}
         >
@@ -1351,7 +1351,7 @@ export function App() {
               occasion: 'All',
             })
           }
-          className="flex flex-col items-center gap-0.5 text-[9.5px] sm:text-[10px] font-semibold text-[#521621]/85 px-1 py-0.5 min-w-0"
+          className="flex flex-col items-center gap-0.5 text-[9px] min-[375px]:text-[10px] font-semibold text-[#521621]/85 px-0.5 min-[375px]:px-1 py-0.5 min-w-0"
         >
           <Gem className="w-4 h-4 shrink-0 text-[#942134]" />
           <span>Gold</span>
@@ -1368,14 +1368,14 @@ export function App() {
               occasion: 'All',
             })
           }
-          className="flex flex-col items-center gap-0.5 text-[9.5px] sm:text-[10px] font-semibold text-[#521621]/85 px-1 py-0.5 min-w-0"
+          className="flex flex-col items-center gap-0.5 text-[9px] min-[375px]:text-[10px] font-semibold text-[#521621]/85 px-0.5 min-[375px]:px-1 py-0.5 min-w-0"
         >
           <Sparkles className="w-4 h-4 shrink-0 text-[#731624]" />
           <span>Silver</span>
         </button>
         <button
           onClick={() => navigateCatalogPage(DEFAULT_CATEGORY_CONFIG)}
-          className={`flex flex-col items-center gap-0.5 text-[9.5px] sm:text-[10px] font-semibold px-1 py-0.5 min-w-0 ${
+          className={`flex flex-col items-center gap-0.5 text-[9px] min-[375px]:text-[10px] font-semibold px-0.5 min-[375px]:px-1 py-0.5 min-w-0 ${
             activePage.type === 'category' ? 'text-[#942134]' : 'text-[#521621]/85'
           }`}
         >
@@ -1384,7 +1384,7 @@ export function App() {
         </button>
         <button
           onClick={() => setFavoritesOpen(true)}
-          className="relative flex flex-col items-center gap-0.5 text-[9.5px] sm:text-[10px] font-semibold text-[#521621] px-1 py-0.5 min-w-0"
+          className="relative flex flex-col items-center gap-0.5 text-[9px] min-[375px]:text-[10px] font-semibold text-[#521621] px-0.5 min-[375px]:px-1 py-0.5 min-w-0"
         >
           <Heart
             className={`w-4 h-4 shrink-0 ${
@@ -1395,10 +1395,10 @@ export function App() {
         </button>
         <button
           onClick={() => setAuthModalOpen(true)}
-          className="flex flex-col items-center gap-0.5 text-[9.5px] sm:text-[10px] font-semibold text-[#521621]/85 px-1 py-0.5 min-w-0"
+          className="flex flex-col items-center gap-0.5 text-[9px] min-[375px]:text-[10px] font-semibold text-[#521621]/85 px-0.5 min-[375px]:px-1 py-0.5 min-w-0"
         >
           <User className={`w-4 h-4 shrink-0 ${customerUser ? 'text-[#942134]' : ''}`} />
-          <span className="truncate max-w-[54px]">{customerUser ? customerUser.name.split(' ')[0] : 'Sign In'}</span>
+          <span className="truncate max-w-[46px] min-[375px]:max-w-[54px]">{customerUser ? customerUser.name.split(' ')[0] : 'Sign In'}</span>
         </button>
       </div>
 

@@ -245,7 +245,7 @@ export function FavoritesDrawer({
                         onChange={(e) => setCustomerName(e.target.value)}
                         className="w-full px-3 py-2 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/50 text-xs focus:outline-none focus:border-[#942134]"
                       />
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
                         <input
                           type="tel"
                           required
@@ -276,12 +276,12 @@ export function FavoritesDrawer({
 
             {/* Footer Summary */}
             {favorites.length > 0 && (
-              <div className="p-4 bg-[#EAD5B8] border-t border-[#C89B42] space-y-3">
-                <div className="flex justify-between text-sm font-bold text-[#831B2C]">
+              <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-[#EAD5B8] border-t border-[#C89B42] space-y-3">
+                <div className="flex flex-wrap justify-between gap-2 text-xs sm:text-sm font-bold text-[#831B2C]">
                   <span>Total Shortlisted Net Weight ({favorites.length} items)</span>
-                  <span className="font-mono-num">{formatWeight(totalNetWeight)}</span>
+                  <span className="font-mono-num shrink-0">{formatWeight(totalNetWeight)}</span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 min-[340px]:grid-cols-2 gap-2">
                   <a
                     href={`https://wa.me/${settings.whatsapp.replace(/\D/g, '')}?text=${whatsappSummary}`}
                     target="_blank"

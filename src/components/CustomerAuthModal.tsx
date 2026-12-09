@@ -66,11 +66,12 @@ export function CustomerAuthModal({
         },
       });
       googleBtnRef.current.innerHTML = '';
+      const btnWidth = Math.min(320, Math.max(200, googleBtnRef.current.parentElement?.clientWidth || 280));
       window.google.accounts.id.renderButton(googleBtnRef.current, {
         theme: 'filled_black',
         size: 'large',
         shape: 'pill',
-        width: 320,
+        width: btnWidth,
       });
       window.google.accounts.id.prompt();
     };
@@ -108,12 +109,12 @@ export function CustomerAuthModal({
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#5C1623]/75 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#5C1623]/75 backdrop-blur-sm">
           <motion.div
             initial={{ opacity: 0, scale: 0.95, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
-            className="w-full max-w-md rounded-3xl bg-gradient-to-b from-[#F5E8D5] to-[#EAD5B8] border-2 border-[#C89B42] shadow-2xl overflow-hidden text-[#521621]"
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl bg-gradient-to-b from-[#F5E8D5] to-[#EAD5B8] border-2 border-[#C89B42] shadow-2xl text-[#521621]"
           >
             <div className="px-5 py-4 bg-[#831B2C] text-[#F5E8D5] flex items-center justify-between border-b border-[#C89B42]/40">
               <div className="flex items-center gap-2">

@@ -146,7 +146,7 @@ export function Header({
     if (!hasCategoryResults && !showProductResults) return null;
 
     return (
-      <div className="absolute left-0 right-0 mt-2 bg-[#F5E8D5] rounded-2xl shadow-2xl border-2 border-[#C89B42] overflow-hidden z-50 text-[#521621] max-h-[72vh] overflow-y-auto">
+      <div className="absolute left-0 right-0 mt-2 bg-[#F5E8D5] rounded-2xl shadow-2xl border-2 border-[#C89B42] overflow-x-hidden overflow-y-auto z-50 text-[#521621] max-h-[72vh] max-w-full">
         <div className="px-3.5 py-2 text-[11px] uppercase tracking-wider text-[#F5E8D5] bg-[#942134] font-semibold flex items-center justify-between sticky top-0 z-10">
           <span>{trimmedQuery ? 'Matching Categories & Designs' : 'Browse Jewellery Categories'}</span>
           <span>
@@ -499,7 +499,7 @@ export function Header({
                   initial={{ opacity: 0, x: -8 }}
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ duration: 0.5 }}
-                  className="font-script text-[21px] sm:text-[33px] text-[#731624] leading-none pt-0.5 truncate"
+                  className="font-script text-[18px] min-[375px]:text-[21px] sm:text-[33px] text-[#731624] leading-none pt-0.5 truncate"
                 >
                   {(shopName || 'Raza Jewellers').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}
                 </motion.div>
@@ -784,7 +784,7 @@ export function Header({
 
       {/* MOBILE NAVIGATION DRAWER */}
       {mobileMenuOpen && (
-        <div className="lg:hidden bg-[#F5E8D5] text-[#521621] border-t border-[#C89B42] px-4 py-3 shadow-2xl max-h-[75vh] overflow-y-auto">
+        <div className="lg:hidden bg-[#F5E8D5] text-[#521621] border-t border-[#C89B42] px-4 py-3 pb-6 shadow-2xl max-h-[75vh] overflow-y-auto">
           <button
             type="button"
             onClick={handleAllJewelleryClick}

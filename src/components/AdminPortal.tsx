@@ -1141,22 +1141,22 @@ export function AdminPortal({
 
   if (!authenticated) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-[#9B2438] via-[#8E1F32] to-[#7A1828] flex flex-col items-center justify-center p-4">
-        <div className="w-full max-w-md mb-4 flex items-center justify-between text-[#EFE0C6] text-xs px-1">
-          <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-widest text-[10px] bg-[#7A1828]/80 border border-[#E7C882]/60 px-3 py-1 rounded-full">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#EBC97D]" />
+      <div className="min-h-screen w-full max-w-full overflow-x-clip bg-gradient-to-br from-[#9B2438] via-[#8E1F32] to-[#7A1828] flex flex-col items-center justify-center p-3.5 sm:p-4 pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))]">
+        <div className="w-full max-w-md mb-4 flex flex-wrap items-center justify-between gap-2 text-[#EFE0C6] text-xs px-1">
+          <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider sm:tracking-widest text-[10px] bg-[#7A1828]/80 border border-[#E7C882]/60 px-2.5 sm:px-3 py-1 rounded-full">
+            <ShieldCheck className="w-3.5 h-3.5 text-[#EBC97D] shrink-0" />
             Dedicated Admin Portal • /admin
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="text-xs text-[#F2E2C9] font-semibold hover:text-[#EBC97D] underline underline-offset-4 cursor-pointer"
+            className="text-xs text-[#F2E2C9] font-semibold hover:text-[#EBC97D] underline underline-offset-4 cursor-pointer shrink-0"
           >
             ← Back to Storefront
           </button>
         </div>
 
-        <div className="w-full max-w-md bg-[#EAD5B8] rounded-3xl p-6 sm:p-8 shadow-2xl border-2 border-[#C99D46] space-y-6 text-[#5E1623]">
+        <div className="w-full max-w-md bg-[#EAD5B8] rounded-3xl p-5 sm:p-8 shadow-2xl border-2 border-[#C99D46] space-y-5 sm:space-y-6 text-[#5E1623]">
           <div className="flex items-center gap-3 pb-4 border-b border-[#C89B42]/40">
             <RazaCrestLogo className="w-12 h-12 shrink-0 shadow-md" />
             <div>
@@ -1248,23 +1248,23 @@ export function AdminPortal({
   }
 
   return (
-    <div className="min-h-screen bg-[#DFC39D] pb-16 text-[#5E1623]">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#DFC39D] pb-16 text-[#5E1623]">
       {/* Calm Light Red Velvet & Gold Admin Header */}
-      <header className="sticky top-0 z-40 bg-gradient-to-r from-[#8E1F32] via-[#982235] to-[#831B2C] text-[#F2E2C9] border-b-2 border-[#E7C882] shadow-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Sparkles className="w-5 h-5 text-[#EBC97D]" />
-            <div>
-              <div className="font-display text-xl font-bold leading-none">
+      <header className="sticky top-0 z-40 bg-gradient-to-r from-[#8E1F32] via-[#982235] to-[#831B2C] text-[#F2E2C9] border-b-2 border-[#E7C882] shadow-md pt-[env(safe-area-inset-top)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] min-h-14 py-2 sm:py-0 sm:h-16 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-[#EBC97D] shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="font-display text-[15px] min-[390px]:text-base sm:text-xl font-bold leading-snug sm:leading-none break-words">
                 {settings.shopName} — Admin Studio
               </div>
-              <div className="text-[11px] text-[#EBC97D]/85">
+              <div className="text-[10px] sm:text-[11px] text-[#EBC97D]/85 leading-snug mt-0.5 truncate">
                 Live Rates, Discounts &amp; Photo Studio
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {loggedInUsername && (
               <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#942134] border border-[#C89B42]/45 text-[11px] font-semibold text-[#EBC97D]">
                 <UserCheck className="w-3.5 h-3.5" />
@@ -1274,14 +1274,14 @@ export function AdminPortal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-1.5 rounded-full bg-gradient-to-r from-[#C89B42] to-[#EBC97D] text-[#521621] text-xs font-bold hover:brightness-105 transition cursor-pointer"
+              className="px-2.5 sm:px-4 py-1.5 rounded-full bg-gradient-to-r from-[#C89B42] to-[#EBC97D] text-[#521621] text-[11px] sm:text-xs font-bold hover:brightness-105 transition cursor-pointer whitespace-nowrap"
             >
               View Live Storefront
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className="px-3 py-1.5 rounded-full bg-[#942134] border border-[#C89B42]/50 hover:bg-[#872036] text-[#F5E8D5] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              className="px-2.5 sm:px-3 py-1.5 rounded-full bg-[#942134] border border-[#C89B42]/50 hover:bg-[#872036] text-[#F5E8D5] text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               title="Lock & Sign Out of Admin"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -1291,7 +1291,7 @@ export function AdminPortal({
         </div>
 
         {/* Admin Tabs */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex gap-1.5 overflow-x-auto no-scrollbar pb-2.5">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex gap-1.5 overflow-x-auto no-scrollbar pb-2.5">
           {(
             [
               { id: 'post', label: editingId ? 'Edit Item' : 'Post New Jewelry', icon: Plus },
@@ -1321,23 +1321,23 @@ export function AdminPortal({
 
       {/* Toast Banner */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-[#831B2C] text-[#F5E8D5] px-4 py-3 rounded-2xl shadow-2xl border-2 border-[#C89B42] flex items-center gap-2 text-xs sm:text-sm">
+        <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:bottom-5 sm:right-5 z-50 bg-[#831B2C] text-[#F5E8D5] px-4 py-3 rounded-2xl shadow-2xl border-2 border-[#C89B42] flex items-center gap-2 text-xs sm:text-sm max-w-full sm:max-w-md">
           <CheckCircle2 className="w-4 h-4 text-[#EBC97D] shrink-0" />
-          <span>{toast}</span>
+          <span className="break-words">{toast}</span>
         </div>
       )}
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-6">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-5 sm:pt-6">
         {/* TAB 1: POST / EDIT ITEM */}
         {activeTab === 'post' && (
           <form onSubmit={handleSaveItem} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left: Photo Uploader (Direct Clear Upload OR AI Studio Cleaner) */}
-            <div className="lg:col-span-5 space-y-4">
-              <div className="bg-[#F5E8D5] rounded-3xl p-5 border-2 border-[#C89B42]/70 shadow-md space-y-4">
+            <div className="lg:col-span-5 space-y-4 min-w-0">
+              <div className="bg-[#F5E8D5] rounded-3xl p-4 sm:p-5 border-2 border-[#C89B42]/70 shadow-md space-y-4">
                 <div>
-                  <h2 className="font-display text-2xl font-bold text-[#831B2C] flex items-center gap-2">
-                    <Wand2 className="w-5 h-5 text-[#942134]" />
-                    Jewellery Photo Studio
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-[#831B2C] flex items-center gap-2">
+                    <Wand2 className="w-5 h-5 text-[#942134] shrink-0" />
+                    <span>Jewellery Photo Studio</span>
                   </h2>
                   <p className="text-xs text-[#6E3A37] mt-0.5">
                     Choose <strong>Direct Upload</strong> for already-clean photos, or <strong>AI Cleaner</strong> for noisy backgrounds.
@@ -1510,7 +1510,7 @@ export function AdminPortal({
                     </div>
 
                     {originalPreview && studioDataUrl && (
-                      <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 pt-1">
                         <button
                           type="button"
                           disabled={applyingAi}
@@ -1715,9 +1715,9 @@ export function AdminPortal({
 
             {/* Right: Item Details, Nil Inputs, Making %/₹, Discounts & Auto-Calculator */}
             <div className="lg:col-span-7 space-y-4">
-              <div className="bg-[#F5E8D5] rounded-3xl p-5 sm:p-6 border-2 border-[#C89B42]/70 shadow-md space-y-5">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-2xl font-bold text-[#831B2C]">
+              <div className="bg-[#F5E8D5] rounded-3xl p-4 sm:p-6 border-2 border-[#C89B42]/70 shadow-md space-y-5 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-[#831B2C]">
                     {editingId ? 'Edit Jewelry Details' : 'Jewelry Specifications & Auto-Pricing'}
                   </h2>
                   <button
@@ -2193,9 +2193,9 @@ export function AdminPortal({
 
         {/* TAB 2: TODAY'S METAL RATES EDITOR (Shows Nil when cleared!) */}
         {activeTab === 'rates' && (
-          <div className="max-w-2xl mx-auto bg-[#F5E8D5] rounded-3xl p-6 sm:p-8 border-2 border-[#C89B42] shadow-md space-y-6">
+          <div className="max-w-2xl mx-auto bg-[#F5E8D5] rounded-3xl p-4 sm:p-8 border-2 border-[#C89B42] shadow-md space-y-6">
             <div>
-              <h2 className="font-display text-3xl font-bold text-[#831B2C]">
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#831B2C]">
                 Today&apos;s Gold &amp; Silver Rates
               </h2>
               <p className="text-xs sm:text-sm text-[#6E3A37] mt-1">
@@ -2221,7 +2221,7 @@ export function AdminPortal({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <span className="text-sm font-bold text-[#831B2C]">₹</span>
                       <input
                         type="number"
@@ -2235,7 +2235,7 @@ export function AdminPortal({
                             [r.purityKey]: e.target.value,
                           })
                         }
-                        className="w-36 px-3.5 py-2.5 rounded-xl bg-[#EFE0C6] border border-[#C89B42] font-mono-num text-base font-bold text-[#831B2C] focus:outline-none focus:border-[#942134]"
+                        className="w-28 min-[360px]:w-36 px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl bg-[#EFE0C6] border border-[#C89B42] font-mono-num text-sm sm:text-base font-bold text-[#831B2C] focus:outline-none focus:border-[#942134]"
                       />
                       <span className="text-xs text-[#6E3A37] font-medium">/ gram</span>
                     </div>
@@ -2273,11 +2273,11 @@ export function AdminPortal({
                   className="w-full pl-10 pr-4 py-2 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/70 text-sm"
                 />
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 w-full sm:w-auto">
                 <select
                   value={invCollection}
                   onChange={(e) => setInvCollection(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/70 text-sm"
+                  className="flex-1 sm:flex-none min-w-0 px-3 py-2 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/70 text-xs sm:text-sm"
                 >
                   <option value="All">All Collections</option>
                   {COLLECTION_TAGS.map((t) => (
@@ -2342,7 +2342,7 @@ export function AdminPortal({
                 return (
                   <div
                     key={item.id}
-                    className="bg-[#F5E8D5] rounded-2xl p-4 border border-[#C89B42]/70 shadow-xs flex gap-3.5"
+                    className="bg-[#F5E8D5] rounded-2xl p-3.5 sm:p-4 border border-[#C89B42]/70 shadow-xs flex flex-col min-[360px]:flex-row gap-3 sm:gap-3.5"
                   >
                     <img
                       src={item.coverImageUrl}
@@ -2640,7 +2640,7 @@ export function AdminPortal({
                     return (
                       <div
                         key={`v-aud-${aud}`}
-                        className="p-3 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60 flex items-center justify-between gap-3"
+                        className="p-3 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
                       >
                         <div className="flex items-center gap-3">
                           <img
@@ -3029,12 +3029,12 @@ export function AdminPortal({
                           className="p-3 rounded-2xl bg-[#EFE0C6] border border-[#C89B42]/50 flex flex-wrap items-center justify-between gap-2"
                         >
                           {isEditing ? (
-                            <div className="flex flex-1 items-center gap-2 min-w-[200px]">
+                            <div className="flex flex-wrap sm:flex-nowrap flex-1 items-center gap-2 min-w-0 w-full">
                               <input
                                 type="text"
                                 value={editingCatName}
                                 onChange={(e) => setEditingCatName(e.target.value)}
-                                className="flex-1 px-3 py-1.5 rounded-xl bg-[#F5E8D5] border border-[#942134] text-sm font-semibold"
+                                className="flex-1 min-w-[140px] px-3 py-1.5 rounded-xl bg-[#F5E8D5] border border-[#942134] text-sm font-semibold"
                                 autoFocus
                               />
                               <button
@@ -3214,7 +3214,7 @@ export function AdminPortal({
                   placeholder="City, State, PIN"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/70 text-sm"
                 />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-3">
                   <input
                     type="text"
                     value={settingsEdit.phone}
@@ -3362,7 +3362,7 @@ export function AdminPortal({
                         key={inq.id}
                         className="p-4 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60 space-y-2.5 text-xs"
                       >
-                        <div className="flex items-start justify-between gap-3">
+                        <div className="flex flex-col min-[380px]:flex-row items-start justify-between gap-2.5 sm:gap-3">
                           <div className="space-y-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="font-bold text-sm text-[#521621]">
