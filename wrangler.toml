@@ -1,0 +1,13 @@
+name = "raza-jewel"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "dist"
+
+# In Cloudflare Pages -> Settings -> Functions, add:
+# 1. KV Namespace binding: Variable name = RAZA_DATA
+# 2. R2 Bucket binding (recommended for image scale): Variable name = RAZA_IMAGES
+# 3. Environment variables / encrypted Secrets (Production & Preview):
+#    - ADMIN_USERNAME (encrypted secret)
+#    - ADMIN_PASSCODE (encrypted secret)
+#    - ADMIN_SESSION_SECRET (encrypted secret, >= 32 random chars)
+#    - PUBLIC_SITE_URL (e.g. https://razajewellers.pages.dev or custom domain)
+#    - VITE_PUBLIC_SITE_URL (same live URL exposed cleanly to frontend share links)

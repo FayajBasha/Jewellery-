@@ -1,0 +1,463 @@
+import type { Env, KVNamespaceLike } from "./cf-types";
+
+export type AudienceType = "Women" | "Men" | "Kids" | "Unisex";
+export type OccasionType =
+  | "None"
+  | "Wedding & Bridal"
+  | "Daily Wear"
+  | "Festive & Party"
+  | "Office & Minimal"
+  | "Temple & Traditional"
+  | "Gifting & Pooja";
+export type CollectionTag = "best_seller" | "new_arrival" | "trending";
+export type MakingChargesType = "flat" | "percent";
+export type DiscountType = "none" | "percent" | "flat";
+
+export interface StoredRate {
+  purityKey: "24K" | "22K" | "18K" | "999_SILVER" | "NONE";
+  label: string;
+  shortLabel: string;
+  ratePerGram: number;
+  updatedAt: string;
+}
+
+export interface StoredCategory {
+  id: string;
+  name: string;
+  slug: string;
+  metalGroup: "GOLD" | "SILVER";
+  isMainCircle: boolean;
+  displayOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredItem {
+  id: number;
+  sku: string;
+  name: string;
+  category: string;
+  categoryId?: string;
+  metalPurity: "24K" | "22K" | "18K" | "999_SILVER" | "NONE";
+  audience: AudienceType;
+  occasion: OccasionType;
+  collections: CollectionTag[];
+  grossWeight: number;
+  stoneWeight: number;
+  netWeight: number;
+  wastagePercent: number;
+  makingChargesType: MakingChargesType;
+  makingCharges: number;
+  stoneCharges: number;
+  gstApplicable: boolean;
+  discountType: DiscountType;
+  discountValue: number;
+  useLiveRate: boolean;
+  customRatePerGram: number;
+  description: string;
+  availability: "In Stock" | "Made to Order" | "Reserved";
+  coverImageUrl: string;
+  cutoutImageUrl: string | null;
+  galleryImages: string[];
+  featured: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredSettings {
+  shopName: string;
+  tagline: string;
+  addressLine1: string;
+  addressLine2: string;
+  cityStatePin: string;
+  phone: string;
+  whatsapp: string;
+  openingHours: string;
+  mapUrl: string;
+  websiteUrl?: string;
+  updatedAt: string;
+}
+
+export interface StoredInquiry {
+  id: number;
+  customerName: string;
+  phone: string;
+  preferredDate: string;
+  itemSkus: string[];
+  notes: string;
+  createdAt: string;
+}
+
+export interface StoredHeroSlide {
+  id: string;
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  category: string;
+  badge: string;
+}
+
+export interface StoredVisuals {
+  goldCircles: Record<string, string>;
+  silverCircles: Record<string, string>;
+  audienceImages: Record<string, string>;
+  occasionImages: Record<string, string>;
+  heroSlides: StoredHeroSlide[];
+  updatedAt: string;
+}
+
+function getKV(env: Env): KVNamespaceLike {
+  if (!env.RAZA_DATA) {
+    throw new Error("Cloudflare KV binding RAZA_DATA is missing.");
+  }
+  return env.RAZA_DATA;
+}
+
+function defaultRates(): StoredRate[] {
+  const now = new Date().toISOString();
+  return [
+    { purityKey: "24K", label: "24K Pure Gold (999)", shortLabel: "24K Gold", ratePerGram: 7980, updatedAt: now },
+    { purityKey: "22K", label: "22K Hallmarked Gold (916 KDM)", shortLabel: "22K • 916", ratePerGram: 7315, updatedAt: now },
+    { purityKey: "18K", label: "18K Gold (750)", shortLabel: "18K Gold", ratePerGram: 5985, updatedAt: now },
+    { purityKey: "999_SILVER", label: "999 Pure Silver", shortLabel: "999 Silver", ratePerGram: 96, updatedAt: now },
+  ];
+}
+
+function defaultCategories(): StoredCategory[] {
+  const now = new Date().toISOString();
+  const defs: Array<[string, string, "GOLD" | "SILVER", boolean, number]> = [
+    ["gold-necklaces", "Necklaces", "GOLD", true, 1],
+    ["gold-chains", "Chains", "GOLD", true, 2],
+    ["gold-rings", "Rings", "GOLD", true, 3],
+    ["gold-earrings", "Earrings", "GOLD", true, 4],
+    ["gold-bangles", "Bangles & Bracelets", "GOLD", true, 5],
+    ["gold-harams", "Harams", "GOLD", true, 6],
+    ["gold-chokers", "Chokers", "GOLD", false, 7],
+    ["gold-mangalsutra", "Mangalsutra", "GOLD", false, 8],
+    ["gold-temple", "Temple Jewellery", "GOLD", false, 9],
+    ["gold-vaddanam", "Vaddanam & Oddiyanam", "GOLD", false, 10],
+    ["gold-studs", "Studs", "GOLD", false, 11],
+    ["gold-pendants", "Pendants", "GOLD", false, 12],
+    ["gold-nose-pins", "Nose Pins", "GOLD", false, 13],
+    ["gold-watches", "Watches", "GOLD", false, 14],
+    ["gold-coins-bars", "Coins & Bars", "GOLD", false, 15],
+    ["silver-fancy-payal", "Fancy Payal", "SILVER", true, 101],
+    ["silver-payal", "Payal", "SILVER", true, 102],
+    ["silver-toe-rings", "Toe Rings", "SILVER", true, 103],
+    ["silver-chains", "Chains", "SILVER", true, 104],
+    ["silver-pooja-sets", "Pooja Sets", "SILVER", true, 105],
+    ["silver-deepam", "Deepam", "SILVER", true, 106],
+    ["silver-rings", "Rings", "SILVER", false, 107],
+    ["silver-bracelets", "Bangles & Bracelets", "SILVER", false, 108],
+    ["silver-anklets", "Silver Anklets & Toe Rings", "SILVER", false, 109],
+    ["silver-jodve", "Jodve", "SILVER", false, 110],
+    ["silver-fancy-foil", "Fancy Foil", "SILVER", false, 111],
+    ["silver-idols", "Idols", "SILVER", false, 112],
+    ["silver-plates", "Plates", "SILVER", false, 113],
+    ["silver-kumkumbarni", "Kumkumbarni", "SILVER", false, 114],
+    ["silver-articles", "Silver Articles & Idols", "SILVER", false, 115],
+    ["silver-coins-bars", "Coins & Bars", "SILVER", false, 116],
+  ];
+  return defs.map(([id, name, metalGroup, isMainCircle, displayOrder]) => ({
+    id,
+    name,
+    slug: id,
+    metalGroup,
+    isMainCircle,
+    displayOrder,
+    createdAt: now,
+    updatedAt: now,
+  }));
+}
+
+function defaultSettings(): StoredSettings {
+  return {
+    shopName: "Raza Jewel",
+    tagline: "Heritage Gold, Bridal Temple Craftsmanship & Pure 999 Silver",
+    addressLine1: "Main Bazar, Near Clock Tower Circle",
+    addressLine2: "Tadipatri Main Bazar",
+    cityStatePin: "Tadipatri, Anantapur Dist., Andhra Pradesh - 515411",
+    phone: "+91 98765 43210",
+    whatsapp: "919876543210",
+    openingHours: "Mon - Sun: 10:00 AM - 8:30 PM",
+    mapUrl: "https://www.google.com/maps/search/?api=1&query=Tadipatri+Main+Bazar+Andhra+Pradesh+515411",
+    websiteUrl: "",
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function defaultVisuals(): StoredVisuals {
+  return {
+    goldCircles: {
+      Necklace: "/images/pearl-choker.svg",
+      Chains: "/images/mens-chain.svg",
+      Rings: "/images/signet-ring.svg",
+      Earrings: "/images/temple-jhumka.svg",
+      Bangles: "/images/nakshi-bangles.svg",
+      Harams: "/images/kasu-haram.svg",
+    },
+    silverCircles: {
+      "Fancy Payal": "/images/silver-payal.svg",
+      Payal: "/images/silver-payal.svg",
+      "Toe Rings": "/images/silver-payal.svg",
+      Chains: "/images/mens-chain.svg",
+      "Pooja Sets": "/images/silver-kamakshi.svg",
+      Deepam: "/images/silver-kamakshi.svg",
+    },
+    audienceImages: {
+      Women: "/images/kasu-haram.svg",
+      Men: "/images/mens-chain.svg",
+      Kids: "/images/nakshi-bangles.svg",
+    },
+    occasionImages: {
+      "Wedding & Bridal": "/images/kasu-haram.svg",
+      "Daily Wear": "/images/gold-drops.svg",
+      "Festive & Party": "/images/temple-jhumka.svg",
+      "Office & Minimal": "/images/signet-ring.svg",
+      "Temple & Traditional": "/images/nakshi-bangles.svg",
+      "Gifting & Pooja": "/images/silver-kamakshi.svg",
+    },
+    heroSlides: [
+      {
+        id: "bridal-haram",
+        eyebrow: "Bridal Temple Heritage • 22K BIS 916",
+        title: "Royal Lakshmi Kasu Harams",
+        subtitle:
+          "Sculpted in pure 22K antique gold with Kemp rubies and South Indian artistry. Shortlist online & visit our Tadipatri Main Bazar showroom.",
+        image: "/images/kasu-haram.svg",
+        category: "Harams",
+        badge: "Bridal Signature",
+      },
+      {
+        id: "temple-jhumka",
+        eyebrow: "Festive Elegance • Handcrafted Filigree",
+        title: "Mayuri Jhumkas & Bridal Chokers",
+        subtitle:
+          "Delicate peacock nakshi craftsmanship, Nizam chokers, and heirloom bridal sets crafted for grand celebrations.",
+        image: "/images/temple-jhumka.svg",
+        category: "Earrings",
+        badge: "916 Hallmarked",
+      },
+      {
+        id: "gold-bangles",
+        eyebrow: "Everyday & Wedding Radiance",
+        title: "Nakshi Kadas & Gold Bangles",
+        subtitle:
+          "From sleek daily-wear bangles to grand bridal kadas in 22K & 18K gold — inspect before visiting in person.",
+        image: "/images/gold-bangles.svg",
+        category: "Bangles & Bracelets",
+        badge: "22K BIS Gold",
+      },
+      {
+        id: "silver-heritage",
+        eyebrow: "Pure 999 Silver Collection",
+        title: "Sacred Pooja Kalash & Bridal Payals",
+        subtitle:
+          "Auspicious 999 pure silver Kamakshi lamps, pooja articles, and melodious ghungroo payals crafted for every milestone.",
+        image: "/images/silver-pooja.svg",
+        category: "Pooja Sets",
+        badge: "999 Pure Silver",
+      },
+    ],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function defaultItems(): StoredItem[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 1,
+      sku: "RJ-HRM-001",
+      name: "Maharani Lakshmi Kasu Haram",
+      category: "Harams",
+      categoryId: "gold-harams",
+      metalPurity: "22K",
+      audience: "Women",
+      occasion: "Wedding & Bridal",
+      collections: ["best_seller", "trending"],
+      grossWeight: 54.6,
+      stoneWeight: 4.2,
+      netWeight: 50.4,
+      wastagePercent: 12,
+      makingChargesType: "flat",
+      makingCharges: 9500,
+      stoneCharges: 14500,
+      gstApplicable: false,
+      discountType: "none",
+      discountValue: 0,
+      useLiveRate: true,
+      customRatePerGram: 0,
+      description: "Heirloom 22K antique temple kasu haram featuring handcrafted Lakshmi motifs and Kemp stones.",
+      availability: "In Stock",
+      coverImageUrl: "/images/kasu-haram.svg",
+      cutoutImageUrl: "/images/cutouts/kasu-haram.svg",
+      galleryImages: ["/images/kasu-haram.svg"],
+      featured: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 2,
+      sku: "RJ-SLV-008",
+      name: "Silver Ghungroo Bridal Payal",
+      category: "Fancy Payal",
+      categoryId: "silver-fancy-payal",
+      metalPurity: "999_SILVER",
+      audience: "Women",
+      occasion: "Wedding & Bridal",
+      collections: ["best_seller"],
+      grossWeight: 94,
+      stoneWeight: 4,
+      netWeight: 90,
+      wastagePercent: 5,
+      makingChargesType: "flat",
+      makingCharges: 2800,
+      stoneCharges: 800,
+      gstApplicable: false,
+      discountType: "none",
+      discountValue: 0,
+      useLiveRate: true,
+      customRatePerGram: 0,
+      description: "Traditional bridal ankle payal crafted in pure hallmarked silver with sweet sounding ghungroo drops.",
+      availability: "In Stock",
+      coverImageUrl: "/images/silver-payal.svg",
+      cutoutImageUrl: "/images/cutouts/silver-payal.svg",
+      galleryImages: ["/images/silver-payal.svg"],
+      featured: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+export function resolveItemCategoryId(item: Partial<StoredItem>, categories: StoredCategory[]): string | undefined {
+  if (item.categoryId && categories.some((c) => c.id === item.categoryId)) return item.categoryId;
+  const group: "GOLD" | "SILVER" = item.metalPurity === "999_SILVER" ? "SILVER" : "GOLD";
+  const catLower = String(item.category || "").trim().toLowerCase();
+  const match =
+    categories.find((c) => c.metalGroup === group && c.name.trim().toLowerCase() === catLower) ||
+    categories.find((c) => c.name.trim().toLowerCase() === catLower);
+  return match?.id;
+}
+
+export async function readCategories(env: Env): Promise<StoredCategory[]> {
+  const kv = getKV(env);
+  const data = await kv.get<StoredCategory[]>("categories.json", "json");
+  if (data && Array.isArray(data) && data.length > 0) {
+    return [...data].sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+  }
+  const seed = defaultCategories();
+  await kv.put("categories.json", JSON.stringify(seed));
+  return seed;
+}
+
+export async function writeCategories(env: Env, categories: StoredCategory[]): Promise<StoredCategory[]> {
+  const sorted = [...categories].sort((a, b) => a.displayOrder - b.displayOrder || a.name.localeCompare(b.name));
+  await getKV(env).put("categories.json", JSON.stringify(sorted));
+  return sorted;
+}
+
+export async function readRates(env: Env): Promise<StoredRate[]> {
+  const kv = getKV(env);
+  const data = await kv.get<StoredRate[]>("rates.json", "json");
+  if (data && Array.isArray(data) && data.length > 0) return data;
+  const seed = defaultRates();
+  await kv.put("rates.json", JSON.stringify(seed));
+  return seed;
+}
+
+export async function writeRates(env: Env, rates: StoredRate[]): Promise<StoredRate[]> {
+  await getKV(env).put("rates.json", JSON.stringify(rates));
+  return rates;
+}
+
+export async function readItems(env: Env): Promise<StoredItem[]> {
+  const kv = getKV(env);
+  const [data, cats] = await Promise.all([kv.get<StoredItem[]>("items.json", "json"), readCategories(env)]);
+  if (data && Array.isArray(data)) {
+    return data.map((item) => ({
+      ...item,
+      categoryId: resolveItemCategoryId(item, cats),
+      audience: item.audience || "Women",
+      occasion: item.occasion || "None",
+      collections: Array.isArray(item.collections) ? item.collections : [],
+      makingChargesType: (item.makingChargesType === "percent" ? "percent" : "flat") as MakingChargesType,
+      discountType: (item.discountType || "none") as DiscountType,
+      discountValue: Number(item.discountValue) || 0,
+      useLiveRate: true,
+    }));
+  }
+  const seed = defaultItems();
+  await kv.put("items.json", JSON.stringify(seed));
+  return seed;
+}
+
+export async function writeItems(env: Env, items: StoredItem[]): Promise<StoredItem[]> {
+  await getKV(env).put("items.json", JSON.stringify(items));
+  return items;
+}
+
+export async function readSettings(env: Env): Promise<StoredSettings> {
+  const kv = getKV(env);
+  const data = await kv.get<StoredSettings>("settings.json", "json");
+  if (data && data.shopName) return data;
+  const seed = defaultSettings();
+  await kv.put("settings.json", JSON.stringify(seed));
+  return seed;
+}
+
+export async function writeSettings(env: Env, settings: StoredSettings): Promise<StoredSettings> {
+  await getKV(env).put("settings.json", JSON.stringify(settings));
+  return settings;
+}
+
+export async function readInquiries(env: Env): Promise<StoredInquiry[]> {
+  const data = await getKV(env).get<StoredInquiry[]>("inquiries.json", "json");
+  return Array.isArray(data) ? data : [];
+}
+
+export async function writeInquiries(env: Env, inquiries: StoredInquiry[]): Promise<StoredInquiry[]> {
+  await getKV(env).put("inquiries.json", JSON.stringify(inquiries));
+  return inquiries;
+}
+
+export async function readUserFavorites(env: Env, userId: string): Promise<number[]> {
+  if (!userId) return [];
+  const encoded = btoa(unescape(encodeURIComponent(userId))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const data = await getKV(env).get<number[]>(`favorites:${encoded}`, "json");
+  return Array.isArray(data) ? data.map((n) => Number(n)).filter(Number.isFinite) : [];
+}
+
+export async function writeUserFavorites(env: Env, userId: string, favoriteIds: number[]): Promise<number[]> {
+  if (!userId) return [];
+  const encoded = btoa(unescape(encodeURIComponent(userId))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const clean = Array.from(new Set(favoriteIds.map((n) => Number(n)).filter(Number.isFinite)));
+  await getKV(env).put(`favorites:${encoded}`, JSON.stringify(clean));
+  return clean;
+}
+
+export async function readVisuals(env: Env): Promise<StoredVisuals> {
+  const kv = getKV(env);
+  const data = await kv.get<Partial<StoredVisuals>>("visuals.json", "json");
+  const fallback = defaultVisuals();
+  if (!data || typeof data !== "object") {
+    await kv.put("visuals.json", JSON.stringify(fallback));
+    return fallback;
+  }
+  return {
+    goldCircles: { ...fallback.goldCircles, ...(data.goldCircles || {}) },
+    silverCircles: { ...fallback.silverCircles, ...(data.silverCircles || {}) },
+    audienceImages: { ...fallback.audienceImages, ...(data.audienceImages || {}) },
+    occasionImages: { ...fallback.occasionImages, ...(data.occasionImages || {}) },
+    heroSlides:
+      Array.isArray(data.heroSlides) && data.heroSlides.length > 0 ? data.heroSlides : fallback.heroSlides,
+    updatedAt: data.updatedAt || fallback.updatedAt,
+  };
+}
+
+export async function writeVisuals(env: Env, visuals: StoredVisuals): Promise<StoredVisuals> {
+  await getKV(env).put("visuals.json", JSON.stringify(visuals));
+  return visuals;
+}
