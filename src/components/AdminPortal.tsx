@@ -69,6 +69,7 @@ import {
   processNoisyJewelryImage,
   STUDIO_BACKDROPS,
   type StudioBackdrop,
+  type StudioFraming,
 } from '../utils/aiImageStudio';
 import {
   calculateNetWeight,
@@ -196,6 +197,7 @@ export function AdminPortal({
   // Upload Mode ('direct' by default for millisecond uploads; switch to 'ai' for noisy backgrounds)
   const [uploadMode, setUploadMode] = useState<UploadMode>('direct');
   const [backdrop, setBackdrop] = useState<StudioBackdrop>('ivory-silk');
+  const [studioFraming, setStudioFraming] = useState<StudioFraming>('standard');
   const [enhanceLuster, setEnhanceLuster] = useState(true);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
   const [originalPreview, setOriginalPreview] = useState<string | null>(null);
@@ -450,6 +452,7 @@ export function AdminPortal({
       const result = await processNoisyJewelryImage(files[0], {
         backdrop,
         enhanceLuster,
+        framing: studioFraming,
         onStage: (stage) => setAiStatus(stage),
       });
 
@@ -558,16 +561,53 @@ export function AdminPortal({
     showToast('Using untouched original photo.');
   };
 
-  const handleRecomposite = async (nextBackdrop: StudioBackdrop, nextLuster: boolean) => {
+  const handleRecomposite = async (
+    nextBackdrop: StudioBackdrop,
+    nextLuster: boolean,
+    nextFraming: StudioFraming = studioFraming
+  ) => {
     setBackdrop(nextBackdrop);
     setEnhanceLuster(nextLuster);
+    setStudioFraming(nextFraming);
     if (!cutoutDataUrl) return;
     setAiStatus('Updating AI preview...');
     try {
-      const updatedStudio = await compositeStudioImage(cutoutDataUrl, nextBackdrop, nextLuster);
+      const updatedStudio = await compositeStudioImage(
+        cutoutDataUrl,
+        nextBackdrop,
+        nextLuster,
+        900,
+        nextFraming
+      );
       setStudioDataUrl(updatedStudio);
       setAiApproved(false);
       showToast('Preview updated — click Approve to apply.');
+    } finally {
+      setAiStatus(null);
+    }
+  };
+
+  const handleCleanExistingPhoto = async (sourceUrl: string) => {
+    if (!sourceUrl || aiStatus) return;
+    setUploadMode('ai');
+    setAiStatus('Loading photo into AI Studio Cleaner...');
+    try {
+      const result = await processNoisyJewelryImage(sourceUrl, {
+        backdrop,
+        enhanceLuster,
+        framing: studioFraming,
+        onStage: (stage) => setAiStatus(stage),
+      });
+      setOriginalPreview(result.originalDataUrl);
+      setCutoutDataUrl(result.cutoutDataUrl);
+      setStudioDataUrl(result.studioDataUrl);
+      setUsedAiSeg(result.usedAiSegmentation);
+      setAiOriginalUploadedUrl(sourceUrl);
+      setAiTargetSlotUrl(sourceUrl);
+      setAiApproved(false);
+      showToast('AI Studio preview ready! Compare and click Approve to apply.');
+    } catch (err: any) {
+      showToast(`AI Cleaner error: ${err?.message || 'Failed to clean photo'}`);
     } finally {
       setAiStatus(null);
     }
@@ -1397,14 +1437,39 @@ export function AdminPortal({
                       ))}
                     </div>
 
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-[#831B2C]">Studio Framing</div>
+                      <div className="inline-flex rounded-lg bg-[#F5E8D5] border border-[#C89B42]/50 p-0.5">
+                        {(
+                          [
+                            { id: 'standard', label: 'Standard Fit' },
+                            { id: 'closeup', label: 'Bold Close-Up' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleRecomposite(backdrop, enhanceLuster, opt.id)}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition ${
+                              studioFraming === opt.id
+                                ? 'bg-[#942134] text-[#F5E8D5]'
+                                : 'text-[#521621] hover:bg-[#EAD5B8]/60'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
                     <label className="flex items-center gap-2 text-xs font-semibold text-[#831B2C] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={enhanceLuster}
-                        onChange={(e) => handleRecomposite(backdrop, e.target.checked)}
+                        onChange={(e) => handleRecomposite(backdrop, e.target.checked, studioFraming)}
                         className="accent-[#942134] w-4 h-4"
                       />
-                      Auto Gold/Silver Luster Enhancement
+                      Auto Studio Spotlight &amp; Luster
                     </label>
                   </div>
                 )}
@@ -1456,10 +1521,10 @@ export function AdminPortal({
                           }`}
                         >
                           {aiApproved
-                            ? 'AI Enhanced Approved'
+                            ? 'AI Enhanced • Approved'
                             : usedAiSeg
-                              ? 'Pending Approval (Original Active)'
-                              : 'Preview Ready (Original Active)'}
+                              ? 'BG Removed • Pending Approval'
+                              : 'Border Cleanup • Pending Approval'}
                         </span>
                       )}
                     </div>
@@ -1474,7 +1539,7 @@ export function AdminPortal({
                             <img
                               src={originalPreview}
                               alt="Original untouched"
-                              className="w-full h-full object-cover"
+                              className="w-full h-full object-contain"
                             />
                           </div>
                           <div className="text-[10px] text-center font-semibold text-[#521621]">
@@ -1496,7 +1561,7 @@ export function AdminPortal({
                             onError={(e) => {
                               e.currentTarget.src = '/images/kasu-haram.svg';
                             }}
-                            className="w-full h-full object-cover"
+                            className={`w-full h-full ${originalPreview ? 'object-contain' : 'object-cover'}`}
                           />
                         </div>
                         <div className="text-[10px] text-center font-bold text-[#942134]">
@@ -1680,6 +1745,16 @@ export function AdminPortal({
                                     Cover
                                   </button>
                                 )}
+                                <button
+                                  type="button"
+                                  disabled={Boolean(aiStatus)}
+                                  onClick={() => handleCleanExistingPhoto(url)}
+                                  title="Remove noisy background with AI Studio Cleaner"
+                                  className="px-1.5 py-0.5 rounded bg-[#EAD5B8] hover:bg-[#942134] hover:text-[#F5E8D5] text-[#831B2C] text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer transition disabled:opacity-40"
+                                >
+                                  <Wand2 className="w-2.5 h-2.5" />
+                                  Clean
+                                </button>
                                 <label
                                   title="Replace this image"
                                   className="px-1.5 py-0.5 rounded bg-[#EAD5B8] hover:bg-[#C89B42]/40 text-[#521621] text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
