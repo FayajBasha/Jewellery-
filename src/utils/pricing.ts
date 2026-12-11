@@ -3,7 +3,20 @@ import type {
   MakingChargesType,
   MetalPurity,
   MetalRate,
+  WeightPrecision,
 } from '../types/jewelry';
+
+let activeWeightPrecision: WeightPrecision = 3;
+
+export function setActiveWeightPrecision(precision: unknown): WeightPrecision {
+  const num = Number(precision);
+  activeWeightPrecision = num === 2 || num === 4 ? num : 3;
+  return activeWeightPrecision;
+}
+
+export function getActiveWeightPrecision(): WeightPrecision {
+  return activeWeightPrecision;
+}
 
 export interface PriceBreakdown {
   netWeight: number;
@@ -24,7 +37,7 @@ export interface PriceBreakdown {
 
 export function roundWeight(value: number): number {
   if (!Number.isFinite(value) || value < 0) return 0;
-  return Math.round(value * 1000) / 1000;
+  return Math.round(value * 100000) / 100000;
 }
 
 export function calculateNetWeight(grossWeight: number, stoneWeight: number): number {
@@ -114,8 +127,24 @@ export function formatINR(amount: number): string {
   }).format(Math.round(amount || 0));
 }
 
-export function formatWeight(grams: number): string {
-  return `${(Number(grams) || 0).toFixed(2)} g`;
+export function formatWeight(grams: number, precision?: WeightPrecision): string {
+  const digits = precision === 2 || precision === 3 || precision === 4 ? precision : activeWeightPrecision;
+  return `${(Number(grams) || 0).toFixed(digits)} g`;
+}
+
+export function normalizeIndianMobileInput(value: string): string {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits;
+}
+
+export function isValidIndianMobileInput(value: string): boolean {
+  return /^[6-9]\d{9}$/.test(normalizeIndianMobileInput(value));
+}
+
+export function isValidEmailInput(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(value || '').trim());
 }
 
 export function hasMetalPurity(purity: MetalPurity | string | undefined | null): boolean {

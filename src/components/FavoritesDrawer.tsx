@@ -128,11 +128,13 @@ export function FavoritesDrawer({
               {customerUser ? (
                 <div className="flex items-center gap-2 text-[#831B2C] font-medium truncate">
                   <UserCheck className="w-4 h-4 text-emerald-800 shrink-0" />
-                  <span className="truncate">Synced to {customerUser.email}</span>
+                  <span className="truncate">
+                    Synced to {customerUser.phone ? `+91 ${customerUser.phone}` : customerUser.email}
+                  </span>
                 </div>
               ) : (
                 <>
-                  <span className="text-[#831B2C]">Sign in with Google to save your own list</span>
+                  <span className="text-[#831B2C]">Sign in with Mobile or Email to save your list</span>
                   <button
                     type="button"
                     onClick={onOpenAuth}

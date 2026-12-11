@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Edit3,
   ExternalLink,
@@ -34,8 +35,9 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, setAdminToken } from '../services/api';
+import { AdminCustomersPanel } from './AdminCustomersPanel';
 import { RazaCrestLogo } from './RazaCrestLogo';
 import {
   AUDIENCE_OPTIONS,
@@ -62,12 +64,16 @@ import {
   type StoreSettings,
   type StorefrontVisuals,
   type VisitInquiry,
+  type WeightPrecision,
 } from '../types/jewelry';
 import {
   compositeStudioImage,
-  prepareDirectJewelryImage,
+  getAiStudioWarmStatus,
+  preloadAiStudioModel,
+  prepareDirectJewelryBlob,
   processNoisyJewelryImage,
   STUDIO_BACKDROPS,
+  type AiWarmStatus,
   type StudioBackdrop,
   type StudioFraming,
 } from '../utils/aiImageStudio';
@@ -97,8 +103,28 @@ interface AdminPortalProps {
   onClose: () => void;
 }
 
-type AdminTab = 'post' | 'rates' | 'inventory' | 'categories' | 'visuals' | 'inquiries';
+type AdminTab = 'post' | 'rates' | 'inventory' | 'categories' | 'customers' | 'visuals' | 'inquiries';
 type UploadMode = 'direct' | 'ai';
+
+interface DirectUploadTask {
+  id: string;
+  file: File;
+  fingerprint: string;
+  previewUrl: string;
+  status: 'queued' | 'preparing' | 'uploading' | 'done' | 'error' | 'cancelled';
+  progress: number;
+  error?: string;
+  uploadedUrl?: string;
+}
+
+const ALLOWED_DIRECT_MIME = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+]);
+const MAX_DIRECT_FILE_BYTES = 15 * 1024 * 1024;
 
 interface ItemFormState {
   sku: string;
@@ -200,6 +226,13 @@ export function AdminPortal({
   const [studioFraming, setStudioFraming] = useState<StudioFraming>('standard');
   const [enhanceLuster, setEnhanceLuster] = useState(true);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
+  const [aiWarmStatus, setAiWarmStatus] = useState<AiWarmStatus>(() => getAiStudioWarmStatus());
+  const [aiElapsedMs, setAiElapsedMs] = useState(0);
+  const [aiDurationMs, setAiDurationMs] = useState<number | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<DirectUploadTask[]>([]);
+  const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const activeUploadsRef = useRef(0);
   const [originalPreview, setOriginalPreview] = useState<string | null>(null);
   const [cutoutDataUrl, setCutoutDataUrl] = useState<string | null>(null);
   const [studioDataUrl, setStudioDataUrl] = useState<string | null>(null);
@@ -210,7 +243,9 @@ export function AdminPortal({
   const [applyingAi, setApplyingAi] = useState(false);
   const [replacingGalleryIdx, setReplacingGalleryIdx] = useState<number | null>(null);
   const [audiencePrompted, setAudiencePrompted] = useState(false);
-  const [uploadingGallery, setUploadingGallery] = useState(false);
+  const uploadingGallery = uploadQueue.some(
+    (t) => t.status === 'queued' || t.status === 'preparing' || t.status === 'uploading'
+  );
 
   // Inventory filter state
   const [invCategory, setInvCategory] = useState('All');
@@ -275,6 +310,35 @@ export function AdminPortal({
   useEffect(() => {
     setSettingsEdit(settings);
   }, [settings]);
+
+  // Quietly warm up AI Studio model when admin selects AI Cleaner tab
+  useEffect(() => {
+    if (authenticated && uploadMode === 'ai' && aiWarmStatus === 'idle') {
+      setAiWarmStatus('loading');
+      void preloadAiStudioModel().then(setAiWarmStatus);
+    }
+  }, [authenticated, uploadMode, aiWarmStatus]);
+
+  // Live timer while AI cleaner runs
+  useEffect(() => {
+    if (!aiStatus) {
+      setAiElapsedMs(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => setAiElapsedMs(Date.now() - start), 100);
+    return () => clearInterval(timer);
+  }, [aiStatus]);
+
+  // Cleanup object URLs & active uploads on unmount
+  useEffect(() => {
+    const controllers = uploadControllersRef.current;
+    return () => {
+      aiAbortRef.current?.abort();
+      controllers.forEach((ctrl) => ctrl.abort());
+      controllers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (!form.categoryId) return;
@@ -390,61 +454,190 @@ export function AdminPortal({
     }));
   };
 
+  const runDirectUploadTask = async (task: DirectUploadTask) => {
+    const controller = new AbortController();
+    uploadControllersRef.current.set(task.id, controller);
+    activeUploadsRef.current += 1;
+
+    try {
+      setUploadQueue((q) =>
+        q.map((t) => (t.id === task.id ? { ...t, status: 'preparing', progress: 10, error: undefined } : t))
+      );
+      const blob = await prepareDirectJewelryBlob(task.file, 1280, controller.signal);
+
+      setUploadQueue((q) =>
+        q.map((t) => (t.id === task.id ? { ...t, status: 'uploading', progress: 25 } : t))
+      );
+      const uploaded = await api.uploadImageFile(
+        blob,
+        (pct) => {
+          setUploadQueue((q) =>
+            q.map((t) =>
+              t.id === task.id
+                ? { ...t, progress: Math.max(25, Math.min(99, 25 + Math.round(pct * 0.75))) }
+                : t
+            )
+          );
+        },
+        controller.signal
+      );
+
+      setUploadQueue((q) =>
+        q.map((t) =>
+          t.id === task.id
+            ? { ...t, status: 'done', progress: 100, uploadedUrl: uploaded.url, error: undefined }
+            : t
+        )
+      );
+      setOriginalPreview(null);
+      setCutoutDataUrl(null);
+      setAiOriginalUploadedUrl(null);
+      setAiTargetSlotUrl(null);
+      setAiApproved(false);
+      setUsedAiSeg(null);
+      setAiDurationMs(null);
+      setForm((f) => {
+        const combined = Array.from(new Set([...f.galleryImages, uploaded.url].filter(Boolean)));
+        const nextCover = f.coverImageUrl || combined[0] || '';
+        const ordered = nextCover ? [nextCover, ...combined.filter((u) => u !== nextCover)] : combined;
+        return {
+          ...f,
+          coverImageUrl: ordered[0] || '',
+          cutoutImageUrl: null,
+          galleryImages: ordered,
+        };
+      });
+      setStudioDataUrl((prev) => prev || uploaded.url);
+      setAudiencePrompted(true);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || controller.signal.aborted) {
+        setUploadQueue((q) =>
+          q.map((t) => (t.id === task.id ? { ...t, status: 'cancelled', error: 'Cancelled' } : t))
+        );
+      } else {
+        setUploadQueue((q) =>
+          q.map((t) =>
+            t.id === task.id
+              ? { ...t, status: 'error', error: err?.message || 'Upload failed' }
+              : t
+          )
+        );
+      }
+    } finally {
+      uploadControllersRef.current.delete(task.id);
+      activeUploadsRef.current = Math.max(0, activeUploadsRef.current - 1);
+    }
+  };
+
+  useEffect(() => {
+    const queued = uploadQueue.filter((t) => t.status === 'queued');
+    if (queued.length === 0 || activeUploadsRef.current >= 2) return;
+    const slots = Math.min(queued.length, 2 - activeUploadsRef.current);
+    for (let i = 0; i < slots; i++) {
+      void runDirectUploadTask(queued[i]);
+    }
+  }, [uploadQueue]);
+
+  const enqueueDirectFiles = (files: File[]) => {
+    const existingFingerprints = new Set(
+      uploadQueue.filter((t) => t.status !== 'cancelled' && t.status !== 'error').map((t) => t.fingerprint)
+    );
+    const nextTasks: DirectUploadTask[] = [];
+    let skippedDupes = 0;
+    const errors: string[] = [];
+
+    for (const file of files) {
+      const fingerprint = `${file.name}:${file.size}:${file.lastModified}`;
+      if (existingFingerprints.has(fingerprint)) {
+        skippedDupes++;
+        continue;
+      }
+      if (file.type && !ALLOWED_DIRECT_MIME.has(file.type.toLowerCase())) {
+        errors.push(`${file.name}: unsupported file format (use JPG, PNG, WebP, or AVIF).`);
+        continue;
+      }
+      if (file.size > MAX_DIRECT_FILE_BYTES) {
+        errors.push(`${file.name}: exceeds 15 MB limit.`);
+        continue;
+      }
+      existingFingerprints.add(fingerprint);
+      nextTasks.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        fingerprint,
+        previewUrl: URL.createObjectURL(file),
+        status: 'queued',
+        progress: 0,
+      });
+    }
+
+    if (nextTasks.length > 0) {
+      setUploadQueue((q) => [...q, ...nextTasks]);
+    }
+    if (errors.length > 0) {
+      showToast(errors[0]);
+    } else if (skippedDupes > 0) {
+      showToast(
+        nextTasks.length > 0
+          ? `Added ${nextTasks.length} photo(s); skipped ${skippedDupes} duplicate(s).`
+          : `Skipped ${skippedDupes} duplicate file(s) already in queue.`
+      );
+    } else if (nextTasks.length > 0) {
+      showToast(`Uploading ${nextTasks.length} clear photo(s)...`);
+    }
+  };
+
+  const handleCancelUploadTask = (id: string) => {
+    const ctrl = uploadControllersRef.current.get(id);
+    if (ctrl) ctrl.abort();
+    setUploadQueue((q) =>
+      q.map((t) => (t.id === id ? { ...t, status: 'cancelled', error: 'Cancelled' } : t))
+    );
+  };
+
+  const handleRetryUploadTask = (id: string) => {
+    setUploadQueue((q) =>
+      q.map((t) => (t.id === id ? { ...t, status: 'queued', progress: 0, error: undefined } : t))
+    );
+  };
+
+  const handleRemoveUploadTask = (id: string) => {
+    const ctrl = uploadControllersRef.current.get(id);
+    if (ctrl) ctrl.abort();
+    setUploadQueue((q) => {
+      const target = q.find((t) => t.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return q.filter((t) => t.id !== id);
+    });
+  };
+
+  const handleCancelAiCleaning = () => {
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
+    setAiStatus(null);
+    showToast('AI Studio cleaning cancelled.');
+  };
+
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
     e.target.value = '';
 
-    try {
-      if (uploadMode === 'direct') {
-        setAiStatus(
-          files.length > 1
-            ? `Uploading ${files.length} clear photos...`
-            : 'Uploading clear image directly...'
-        );
-        const uploadedList = await Promise.all(
-          files.map(async (file) => {
-            const directUrl = await prepareDirectJewelryImage(file);
-            return api.uploadImage(directUrl);
-          })
-        );
-        const urls = uploadedList.map((u) => u.url);
-        setOriginalPreview(null);
-        setCutoutDataUrl(null);
-        setAiOriginalUploadedUrl(null);
-        setAiTargetSlotUrl(null);
-        setAiApproved(false);
-        setUsedAiSeg(null);
-        setForm((f) => {
-          const combined = Array.from(new Set([...f.galleryImages, ...urls].filter(Boolean)));
-          const nextCover = f.coverImageUrl || combined[0] || '';
-          const ordered = nextCover
-            ? [nextCover, ...combined.filter((u) => u !== nextCover)]
-            : combined;
-          return {
-            ...f,
-            coverImageUrl: ordered[0] || '',
-            cutoutImageUrl: null,
-            galleryImages: ordered,
-          };
-        });
-        setStudioDataUrl(urls[0] || null);
-        setAiStatus(null);
-        setAudiencePrompted(true);
-        showToast(
-          files.length > 1
-            ? `Uploaded ${files.length} photos! Set cover or reorder anytime.`
-            : 'Clear photo uploaded directly! Confirm Men / Women / Kids collection.'
-        );
-        return;
-      }
+    if (uploadMode === 'direct') {
+      enqueueDirectFiles(files);
+      return;
+    }
 
-      // AI Studio Cleaner mode: always keep untouched original unchanged and generate separate enhanced preview for approval
-      setAiStatus('Preserving original photo & generating AI studio preview...');
+    const aiCtrl = new AbortController();
+    aiAbortRef.current = aiCtrl;
+    try {
+      // AI Studio Cleaner mode: keep untouched original unchanged and generate fast separate enhanced preview
+      setAiDurationMs(null);
+      setAiStatus('Preserving original photo & starting AI Studio...');
       const untouchedUploads = await Promise.all(
         files.map(async (file) => {
-          const directUrl = await prepareDirectJewelryImage(file, 1024);
-          return api.uploadImage(directUrl);
+          const blob = await prepareDirectJewelryBlob(file, 1024, aiCtrl.signal);
+          return api.uploadImageFile(blob, undefined, aiCtrl.signal);
         })
       );
       const untouchedUrls = untouchedUploads.map((u) => u.url);
@@ -453,6 +646,7 @@ export function AdminPortal({
         backdrop,
         enhanceLuster,
         framing: studioFraming,
+        signal: aiCtrl.signal,
         onStage: (stage) => setAiStatus(stage),
       });
 
@@ -460,6 +654,8 @@ export function AdminPortal({
       setCutoutDataUrl(result.cutoutDataUrl);
       setStudioDataUrl(result.studioDataUrl);
       setUsedAiSeg(result.usedAiSegmentation);
+      setAiDurationMs(result.durationMs);
+      setAiWarmStatus('ready');
       setAiOriginalUploadedUrl(untouchedUrls[0]);
       setAiTargetSlotUrl(untouchedUrls[0]);
       setAiApproved(false);
@@ -480,10 +676,16 @@ export function AdminPortal({
 
       setAiStatus(null);
       setAudiencePrompted(true);
-      showToast('Original kept safely & AI Studio preview ready! Compare and click Approve to apply.');
+      showToast(
+        `AI Studio preview ready in ${(result.durationMs / 1000).toFixed(1)}s! Compare & click Approve.`
+      );
     } catch (err: any) {
       setAiStatus(null);
-      showToast(`Image error: ${err?.message || 'Failed to process image'}`);
+      if (err?.name !== 'AbortError') {
+        showToast(`Image error: ${err?.message || 'Failed to process image'}`);
+      }
+    } finally {
+      if (aiAbortRef.current === aiCtrl) aiAbortRef.current = null;
     }
   };
 
@@ -590,26 +792,37 @@ export function AdminPortal({
   const handleCleanExistingPhoto = async (sourceUrl: string) => {
     if (!sourceUrl || aiStatus) return;
     setUploadMode('ai');
+    setAiDurationMs(null);
+    const aiCtrl = new AbortController();
+    aiAbortRef.current = aiCtrl;
     setAiStatus('Loading photo into AI Studio Cleaner...');
     try {
       const result = await processNoisyJewelryImage(sourceUrl, {
         backdrop,
         enhanceLuster,
         framing: studioFraming,
+        signal: aiCtrl.signal,
         onStage: (stage) => setAiStatus(stage),
       });
       setOriginalPreview(result.originalDataUrl);
       setCutoutDataUrl(result.cutoutDataUrl);
       setStudioDataUrl(result.studioDataUrl);
       setUsedAiSeg(result.usedAiSegmentation);
+      setAiDurationMs(result.durationMs);
+      setAiWarmStatus('ready');
       setAiOriginalUploadedUrl(sourceUrl);
       setAiTargetSlotUrl(sourceUrl);
       setAiApproved(false);
-      showToast('AI Studio preview ready! Compare and click Approve to apply.');
+      showToast(
+        `AI Studio preview ready in ${(result.durationMs / 1000).toFixed(1)}s! Compare and click Approve.`
+      );
     } catch (err: any) {
-      showToast(`AI Cleaner error: ${err?.message || 'Failed to clean photo'}`);
+      if (err?.name !== 'AbortError') {
+        showToast(`AI Cleaner error: ${err?.message || 'Failed to clean photo'}`);
+      }
     } finally {
       setAiStatus(null);
+      if (aiAbortRef.current === aiCtrl) aiAbortRef.current = null;
     }
   };
 
@@ -617,39 +830,23 @@ export function AdminPortal({
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (files.length === 0) return;
-    setUploadingGallery(true);
-    try {
-      setAiStatus(`Uploading ${files.length} photo(s)...`);
-      const urls = await Promise.all(
-        files.map(async (file) => {
-          const directUrl = await prepareDirectJewelryImage(file);
-          const uploaded = await api.uploadImage(directUrl);
-          return uploaded.url;
-        })
-      );
-      setForm((f) => {
-        const clean = Array.from(new Set([...f.galleryImages, ...urls].filter(Boolean)));
-        return {
-          ...f,
-          coverImageUrl: f.coverImageUrl || clean[0] || '',
-          galleryImages: clean,
-        };
-      });
-      showToast(`Added ${urls.length} gallery image(s).`);
-    } catch (err: any) {
-      showToast(`Gallery upload error: ${err?.message}`);
-    } finally {
-      setAiStatus(null);
-      setUploadingGallery(false);
-    }
+    enqueueDirectFiles(files);
   };
 
   const handleReplaceGalleryImage = async (idx: number, file?: File) => {
     if (!file) return;
+    if (file.type && !ALLOWED_DIRECT_MIME.has(file.type.toLowerCase())) {
+      showToast('Unsupported image format. Use JPG, PNG, WebP, or AVIF.');
+      return;
+    }
+    if (file.size > MAX_DIRECT_FILE_BYTES) {
+      showToast('Image file must be under 15 MB.');
+      return;
+    }
     setReplacingGalleryIdx(idx);
     try {
-      const directUrl = await prepareDirectJewelryImage(file);
-      const uploaded = await api.uploadImage(directUrl);
+      const blob = await prepareDirectJewelryBlob(file, 1280);
+      const uploaded = await api.uploadImageFile(blob);
       const oldUrl = form.galleryImages[idx];
       const nextGallery = form.galleryImages.map((u, i) => (i === idx ? uploaded.url : u));
       syncGalleryState(nextGallery, {
@@ -884,12 +1081,20 @@ export function AdminPortal({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const footerPhoneClean = (settingsEdit.footerPhone ?? '').trim();
+    if (footerPhoneClean) {
+      const digits = footerPhoneClean.replace(/\D/g, '');
+      if (digits.length < 10 || digits.length > 13) {
+        showToast('Please enter a valid contact phone number (10-13 digits).');
+        return;
+      }
+    }
     setSavingSettings(true);
     try {
       const savedSettings = await api.updateSettings(settingsEdit);
       onSettingsUpdated?.(savedSettings);
       void onDataChanged();
-      showToast('Showroom address & contact details updated!');
+      showToast('Showroom, precision & footer settings saved live!');
     } catch (err: any) {
       showToast(`Settings update failed: ${err?.message}`);
     } finally {
@@ -927,8 +1132,8 @@ export function AdminPortal({
     const lockId = `${group}:${key}`;
     setUploadingVisualKey(lockId);
     try {
-      const dataUrl = await prepareDirectJewelryImage(file, 1000);
-      const uploaded = await api.uploadImage(dataUrl);
+      const blob = await prepareDirectJewelryBlob(file, 1000);
+      const uploaded = await api.uploadImageFile(blob);
       const next: StorefrontVisuals = {
         ...visualsEdit,
         [group]: {
@@ -950,8 +1155,8 @@ export function AdminPortal({
     const lockId = `hero:${slideIdx}`;
     setUploadingVisualKey(lockId);
     try {
-      const dataUrl = await prepareDirectJewelryImage(file, 960);
-      const uploaded = await api.uploadImage(dataUrl);
+      const blob = await prepareDirectJewelryBlob(file, 960);
+      const uploaded = await api.uploadImageFile(blob);
       const nextSlides = visualsEdit.heroSlides.map((s, idx) =>
         idx === slideIdx ? { ...s, image: uploaded.url } : s
       );
@@ -1338,6 +1543,7 @@ export function AdminPortal({
               { id: 'rates', label: "Today's Metal Rates", icon: TrendingUp },
               { id: 'inventory', label: `Manage Catalog (${items.length})`, icon: Edit3 },
               { id: 'categories', label: `Manage Categories (${categories.length})`, icon: FolderTree },
+              { id: 'customers', label: 'Customers & Reminders', icon: UserCheck },
               { id: 'visuals', label: 'Home Page Photos', icon: ImageIcon },
               { id: 'inquiries', label: 'Showroom & Visits', icon: Users },
             ] as const
@@ -1415,7 +1621,25 @@ export function AdminPortal({
                 {/* AI Studio Backdrop Chooser */}
                 {uploadMode === 'ai' && (
                   <div className="space-y-3 p-3.5 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60">
-                    <div className="text-xs font-bold text-[#831B2C]">AI Studio Backdrop</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-[#831B2C]">AI Studio Backdrop</div>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          aiWarmStatus === 'ready'
+                            ? 'bg-emerald-800/15 text-emerald-900 border border-emerald-700/40'
+                            : aiWarmStatus === 'loading'
+                              ? 'bg-[#C89B42]/25 text-[#831B2C] border border-[#C89B42]'
+                              : 'bg-[#F5E8D5] text-[#6E3A37] border border-[#C89B42]/50'
+                        }`}
+                      >
+                        <Clock className="w-2.5 h-2.5" />
+                        {aiWarmStatus === 'ready'
+                          ? 'AI Fast Engine Ready'
+                          : aiWarmStatus === 'loading'
+                            ? 'Warming AI Engine...'
+                            : 'Fast Mode (isnet_quint8)'}
+                      </span>
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       {STUDIO_BACKDROPS.map((b) => (
                         <button
@@ -1475,35 +1699,173 @@ export function AdminPortal({
                 )}
 
                 {/* Cover Upload Area */}
-                <label className="block border-2 border-dashed border-[#942134]/60 rounded-2xl p-5 text-center bg-[#EFE0C6] hover:bg-[#EAD5B8] transition cursor-pointer">
-                  <ImagePlus className="w-8 h-8 text-[#942134] mx-auto mb-2" />
-                  <div className="text-sm font-bold text-[#831B2C]">
-                    {aiStatus
-                      ? aiStatus
-                      : uploadMode === 'direct'
-                        ? 'Upload 1 or Multiple Clear Photos Directly'
-                        : 'Upload Photo(s) for AI Studio Preview'}
-                  </div>
-                  <div className="text-[11px] text-[#6E3A37] mt-1">
-                    {aiStatus ? (
-                      <span className="inline-flex items-center gap-1.5 text-[#942134] font-semibold">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Processing...
-                      </span>
-                    ) : uploadMode === 'direct' ? (
-                      'Select one or multiple images at once — uploads as-is in high quality'
-                    ) : (
-                      'Keeps original untouched & shows side-by-side AI backdrop preview for your approval'
-                    )}
-                  </div>
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*"
-                    onChange={handleCoverUpload}
-                    disabled={Boolean(aiStatus)}
-                    className="hidden"
-                  />
-                </label>
+                <div className="space-y-2.5">
+                  <label className="block border-2 border-dashed border-[#942134]/60 rounded-2xl p-5 text-center bg-[#EFE0C6] hover:bg-[#EAD5B8] transition cursor-pointer">
+                    <ImagePlus className="w-8 h-8 text-[#942134] mx-auto mb-2" />
+                    <div className="text-sm font-bold text-[#831B2C]">
+                      {aiStatus
+                        ? aiStatus
+                        : uploadMode === 'direct'
+                          ? 'Upload 1 or Multiple Clear Photos Directly'
+                          : 'Upload Photo(s) for AI Studio Preview'}
+                    </div>
+                    <div className="text-[11px] text-[#6E3A37] mt-1">
+                      {aiStatus ? (
+                        <span className="inline-flex items-center gap-1.5 text-[#942134] font-semibold">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Processing ({(aiElapsedMs / 1000).toFixed(1)}s)...
+                        </span>
+                      ) : uploadMode === 'direct' ? (
+                        'Instant preview • Non-blocking fast multi-upload • Retains high clarity'
+                      ) : (
+                        'Keeps original untouched • Removes background quickly & preserves exact jewellery'
+                      )}
+                    </div>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp,image/avif"
+                      onChange={handleCoverUpload}
+                      disabled={Boolean(aiStatus)}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {aiStatus && uploadMode === 'ai' && (
+                    <button
+                      type="button"
+                      onClick={handleCancelAiCleaning}
+                      className="w-full py-2 rounded-full bg-red-100 hover:bg-red-700 hover:text-white text-red-900 border border-red-300 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Cancel AI Cleaning
+                    </button>
+                  )}
+
+                  {/* Per-File Direct Clear Upload Queue */}
+                  {uploadQueue.length > 0 && (
+                    <div className="p-3 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#831B2C]">
+                        <span>
+                          Upload Queue ({uploadQueue.filter((t) => t.status === 'done').length}/
+                          {uploadQueue.length} done)
+                        </span>
+                        {uploadQueue.some((t) => t.status === 'done' || t.status === 'cancelled') && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUploadQueue((q) => {
+                                q.forEach((t) => {
+                                  if ((t.status === 'done' || t.status === 'cancelled') && t.previewUrl) {
+                                    URL.revokeObjectURL(t.previewUrl);
+                                  }
+                                });
+                                return q.filter((t) => t.status !== 'done' && t.status !== 'cancelled');
+                              })
+                            }
+                            className="text-[10px] underline hover:text-[#521621] cursor-pointer"
+                          >
+                            Clear Finished
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                        {uploadQueue.map((task) => (
+                          <div
+                            key={task.id}
+                            className="flex items-center gap-2.5 p-2 rounded-xl bg-[#F5E8D5] border border-[#C89B42]/50 text-xs"
+                          >
+                            <img
+                              src={task.previewUrl}
+                              alt={task.file.name}
+                              className="w-10 h-10 rounded-lg object-cover shrink-0 bg-[#EAD5B8]"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-[#521621] truncate text-[11px]">
+                                  {task.file.name}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-bold shrink-0 ${
+                                    task.status === 'done'
+                                      ? 'text-emerald-800'
+                                      : task.status === 'error'
+                                        ? 'text-red-700'
+                                        : task.status === 'cancelled'
+                                          ? 'text-[#7A544E]'
+                                          : 'text-[#942134]'
+                                  }`}
+                                >
+                                  {task.status === 'done'
+                                    ? 'Uploaded'
+                                    : task.status === 'error'
+                                      ? 'Failed'
+                                      : task.status === 'cancelled'
+                                        ? 'Cancelled'
+                                        : task.status === 'preparing'
+                                          ? 'Optimizing...'
+                                          : task.status === 'uploading'
+                                            ? `${task.progress}%`
+                                            : 'Queued'}
+                                </span>
+                              </div>
+                              <div className="w-full h-1.5 rounded-full bg-[#EAD5B8] overflow-hidden">
+                                <div
+                                  className={`h-full transition-all ${
+                                    task.status === 'error'
+                                      ? 'bg-red-600'
+                                      : task.status === 'done'
+                                        ? 'bg-emerald-700'
+                                        : 'bg-[#942134]'
+                                  }`}
+                                  style={{ width: `${task.status === 'error' ? 100 : task.progress}%` }}
+                                />
+                              </div>
+                              {task.error && task.status === 'error' && (
+                                <div className="text-[10px] text-red-700 truncate">{task.error}</div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {(task.status === 'queued' ||
+                                task.status === 'preparing' ||
+                                task.status === 'uploading') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelUploadTask(task.id)}
+                                  title="Cancel upload"
+                                  className="px-2 py-1 rounded-full bg-[#EAD5B8] hover:bg-red-700 hover:text-white text-[#831B2C] text-[10px] font-bold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              )}
+                              {(task.status === 'error' || task.status === 'cancelled') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRetryUploadTask(task.id)}
+                                  title="Retry this image only"
+                                  className="px-2 py-1 rounded-full bg-[#942134] hover:bg-[#831B2C] text-[#F5E8D5] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <RefreshCw className="w-2.5 h-2.5" />
+                                  Retry
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveUploadTask(task.id)}
+                                title="Remove from queue"
+                                className="p-1 rounded-full text-[#6E3A37] hover:bg-[#EAD5B8] cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* Preview & AI Studio Comparison Approval */}
                 {(studioDataUrl || form.coverImageUrl) && (
@@ -1513,19 +1875,26 @@ export function AdminPortal({
                         {originalPreview ? 'Compare: Original vs. AI Studio Preview' : 'Primary Cover Preview'}
                       </span>
                       {originalPreview && usedAiSeg !== null && (
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                            aiApproved
-                              ? 'bg-emerald-800 text-[#F5E8D5]'
-                              : 'bg-[#C89B42]/30 text-[#521621] border border-[#C89B42]'
-                          }`}
-                        >
-                          {aiApproved
-                            ? 'AI Enhanced • Approved'
-                            : usedAiSeg
-                              ? 'BG Removed • Pending Approval'
-                              : 'Border Cleanup • Pending Approval'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {aiDurationMs !== null && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full font-mono-num font-bold bg-[#EAD5B8] text-[#831B2C] border border-[#C89B42]/60">
+                              {(aiDurationMs / 1000).toFixed(1)}s
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                              aiApproved
+                                ? 'bg-emerald-800 text-[#F5E8D5]'
+                                : 'bg-[#C89B42]/30 text-[#521621] border border-[#C89B42]'
+                            }`}
+                          >
+                            {aiApproved
+                              ? 'AI Enhanced • Approved'
+                              : usedAiSeg
+                                ? 'BG Removed • Pending Approval'
+                                : 'Border Cleanup • Pending Approval'}
+                          </span>
+                        </div>
                       )}
                     </div>
                     <div className={`grid gap-3 ${originalPreview ? 'grid-cols-2' : 'grid-cols-1'}`}>
@@ -3239,6 +3608,17 @@ export function AdminPortal({
           </div>
         )}
 
+        {/* TAB 4B: CUSTOMER MANAGEMENT & REMINDERS */}
+        {activeTab === 'customers' && (
+          <AdminCustomersPanel
+            items={items}
+            settings={settings}
+            onSettingsUpdated={onSettingsUpdated}
+            onInspectItem={(item) => startEditItem(item)}
+            onToast={showToast}
+          />
+        )}
+
         {/* TAB 5: SHOWROOM SETTINGS & VISIT INQUIRIES (With Delete Visit!) */}
         {activeTab === 'inquiries' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -3329,6 +3709,67 @@ export function AdminPortal({
                   <p className="text-[10px] text-[#6E3A37] mt-1">
                     Optional when running locally: lets WhatsApp shares generate clickable blue HTTPS links right away.
                   </p>
+                </div>
+
+                {/* Global Weight Decimal Precision */}
+                <div className="p-3.5 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#831B2C]">
+                      Product Weight Decimal Precision (Display Only)
+                    </label>
+                    <span className="text-[10px] font-mono-num font-bold px-2 py-0.5 rounded-full bg-[#F5E8D5] text-[#942134] border border-[#C89B42]/50">
+                      Sample 22.45678 → {(22.45678).toFixed(settingsEdit.weightPrecision ?? 3)} g
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {([2, 3, 4] as WeightPrecision[]).map((p) => {
+                      const active = (settingsEdit.weightPrecision ?? 3) === p;
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() =>
+                            setSettingsEdit({ ...settingsEdit, weightPrecision: p })
+                          }
+                          className={`py-2 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            active
+                              ? 'bg-[#942134] text-[#F5E8D5] border-[#942134] shadow-xs'
+                              : 'bg-[#F5E8D5] text-[#521621] border-[#C89B42]/60 hover:bg-[#EFE0C6]'
+                          }`}
+                        >
+                          {p} Decimals{p === 3 ? ' (Default)' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-[#6E3A37]">
+                    Applies across product cards, details, catalogue &amp; search without changing stored DB values or pricing math.
+                  </p>
+                </div>
+
+                {/* Editable Footer Credit & Contact Number */}
+                <div className="p-3.5 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60 space-y-2.5">
+                  <div className="text-xs font-bold text-[#831B2C]">
+                    Footer Developer Credit &amp; Contact Number
+                  </div>
+                  <input
+                    type="text"
+                    value={settingsEdit.footerCreditText ?? 'Designed & Developed by Fayaj'}
+                    onChange={(e) =>
+                      setSettingsEdit({ ...settingsEdit, footerCreditText: e.target.value })
+                    }
+                    placeholder="Designed & Developed by Fayaj"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/70 text-sm"
+                  />
+                  <input
+                    type="tel"
+                    value={settingsEdit.footerPhone ?? settingsEdit.phone}
+                    onChange={(e) =>
+                      setSettingsEdit({ ...settingsEdit, footerPhone: e.target.value })
+                    }
+                    placeholder="Footer Contact Number (e.g. +91 98765 43210)"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/70 text-sm font-mono-num"
+                  />
                 </div>
                 <button
                   type="submit"

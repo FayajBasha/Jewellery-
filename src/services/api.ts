@@ -1,9 +1,12 @@
 import type {
+  CustomerDirectoryResponse,
   CustomerUser,
   DynamicCategory,
   JewelryItem,
   JewelryItemInput,
   MetalRate,
+  ReminderCapabilities,
+  ReminderSendResult,
   StoreSettings,
   StorefrontVisuals,
   VisitInquiry,
@@ -219,11 +222,15 @@ export const api = {
     return data.user;
   },
 
-  async signInProfile(name: string, email: string): Promise<CustomerUser> {
+  async signInProfile(payload: {
+    name?: string;
+    email?: string;
+    phone?: string;
+  }): Promise<CustomerUser> {
     const res = await fetch('/api/user-auth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, email }),
+      body: JSON.stringify(payload),
     });
     const data = await handleJson<{ user: CustomerUser }>(res);
     return data.user;
@@ -236,6 +243,108 @@ export const api = {
       body: JSON.stringify({ dataUrl }),
     });
     return handleJson<{ url: string }>(res);
+  },
+
+  uploadImageFile(
+    fileOrBlob: Blob | File,
+    onProgress?: (percent: number) => void,
+    signal?: AbortSignal
+  ): Promise<{ url: string; key?: string }> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('Upload cancelled', 'AbortError'));
+        return;
+      }
+
+      const xhr = new XMLHttpRequest();
+      const rawMime = String(fileOrBlob.type || 'image/jpeg').toLowerCase();
+      const contentType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+
+      const handleAbort = () => {
+        xhr.abort();
+        reject(new DOMException('Upload cancelled', 'AbortError'));
+      };
+      signal?.addEventListener('abort', handleAbort, { once: true });
+
+      xhr.open('POST', '/api/upload-image', true);
+      xhr.setRequestHeader('Content-Type', contentType);
+      const token = getAdminToken();
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && evt.total > 0) {
+          onProgress?.(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        signal?.removeEventListener('abort', handleAbort);
+        let parsed: any = null;
+        try {
+          parsed = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          parsed = null;
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && parsed?.url) {
+          onProgress?.(100);
+          resolve(parsed as { url: string; key?: string });
+        } else {
+          reject(new Error(parsed?.error || `Upload failed (${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => {
+        signal?.removeEventListener('abort', handleAbort);
+        reject(new Error('Network error while uploading image.'));
+      };
+
+      xhr.send(fileOrBlob);
+    });
+  },
+
+  async getCustomers(params?: {
+    q?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<CustomerDirectoryResponse> {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const query = qs.toString();
+    const res = await fetch(`/api/customers${query ? `?${query}` : ''}`, {
+      headers: { ...authHeaders() },
+      cache: 'no-store',
+    });
+    return handleJson<CustomerDirectoryResponse>(res);
+  },
+
+  async getReminderCapabilities(): Promise<ReminderCapabilities> {
+    const res = await fetch('/api/reminders', {
+      headers: { ...authHeaders() },
+      cache: 'no-store',
+    });
+    const data = await handleJson<{ providers: ReminderCapabilities }>(res);
+    return data.providers;
+  },
+
+  async sendCustomerReminder(payload: {
+    customerId?: string;
+    customerName?: string;
+    toPhone: string;
+    message: string;
+    channel: 'whatsapp' | 'sms';
+  }): Promise<ReminderSendResult> {
+    const res = await fetch('/api/reminders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as ReminderSendResult;
+    if (!res.ok && !data?.error) {
+      throw new Error(`Reminder request failed (${res.status})`);
+    }
+    return data;
   },
 
   async verifyAdmin(): Promise<boolean> {

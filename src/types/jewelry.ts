@@ -103,6 +103,8 @@ export interface JewelryItemInput {
   featured: boolean;
 }
 
+export type WeightPrecision = 2 | 3 | 4;
+
 export interface StoreSettings {
   shopName: string;
   tagline: string;
@@ -114,6 +116,10 @@ export interface StoreSettings {
   openingHours: string;
   mapUrl: string;
   websiteUrl?: string;
+  weightPrecision?: WeightPrecision;
+  footerCreditText?: string;
+  footerPhone?: string;
+  reminderTemplate?: string;
   updatedAt: string;
 }
 
@@ -130,9 +136,47 @@ export interface VisitInquiry {
 export interface CustomerUser {
   id: string;
   name: string;
-  email: string;
+  email?: string;
+  phone?: string;
   picture?: string;
-  provider: 'google' | 'profile';
+  provider: 'google' | 'profile' | 'phone';
+}
+
+export interface RegisteredCustomer {
+  id: string;
+  name: string;
+  email?: string;
+  phone?: string;
+  provider: 'google' | 'profile' | 'phone';
+  status: 'active';
+  favoriteCount: number;
+  favoriteIds: number[];
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export interface CustomerDirectoryResponse {
+  customers: RegisteredCustomer[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface ReminderCapabilities {
+  whatsappCloudConfigured: boolean;
+  twilioConfigured: boolean;
+}
+
+export interface ReminderSendResult {
+  ok: boolean;
+  status: 'sent' | 'failed' | 'unconfigured';
+  provider?: string;
+  channel: 'whatsapp' | 'sms';
+  toPhone?: string;
+  messageId?: string;
+  sentAt?: string;
+  error?: string;
 }
 
 export interface HeroSlideConfig {

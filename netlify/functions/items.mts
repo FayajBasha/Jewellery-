@@ -72,7 +72,7 @@ export default async (req: Request, context: Context) => {
 
     const grossWeight = Math.max(0, Number(body.grossWeight) || 0);
     const stoneWeight = Math.max(0, Number(body.stoneWeight) || 0);
-    const netWeight = Math.max(0, Math.round((grossWeight - stoneWeight) * 1000) / 1000);
+    const netWeight = Math.max(0, Math.round((grossWeight - stoneWeight) * 100000) / 100000);
     const nextId = items.reduce((m, i) => Math.max(m, i.id), 0) + 1;
     const now = new Date().toISOString();
 
@@ -145,7 +145,7 @@ export default async (req: Request, context: Context) => {
 
     const grossWeight = Math.max(0, Number(body.grossWeight) || 0);
     const stoneWeight = Math.max(0, Number(body.stoneWeight) || 0);
-    const netWeight = Math.max(0, Math.round((grossWeight - stoneWeight) * 1000) / 1000);
+    const netWeight = Math.max(0, Math.round((grossWeight - stoneWeight) * 100000) / 100000);
     const gallery =
       Array.isArray(body.galleryImages) && body.galleryImages.length > 0
         ? body.galleryImages

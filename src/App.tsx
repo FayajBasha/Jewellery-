@@ -24,6 +24,7 @@ import { ItemDetailModal } from './components/ItemDetailModal';
 import { MetalRatesBar } from './components/MetalRatesBar';
 import { ShowroomSection } from './components/ShowroomSection';
 import { SplashIntro } from './components/SplashIntro';
+import { setActiveWeightPrecision } from './utils/pricing';
 
 const AdminPortal = lazy(() =>
   import('./components/AdminPortal').then((m) => ({ default: m.AdminPortal }))
@@ -101,6 +102,10 @@ const DEFAULT_SETTINGS: StoreSettings = {
   whatsapp: '919848000000',
   openingHours: 'Mon - Sun: 10:00 AM - 8:30 PM',
   mapUrl: 'https://maps.google.com/?q=Tadipatri+Main+Bazar+Andhra+Pradesh',
+  weightPrecision: 3,
+  footerCreditText: 'Designed & Developed by Fayaj',
+  footerPhone: '+91 98480 00000',
+  reminderTemplate: 'Come and Visit Our Shop!',
   updatedAt: new Date().toISOString(),
 };
 
@@ -405,7 +410,11 @@ function readSavedUser(): CustomerUser | null {
     const raw = localStorage.getItem(CUSTOMER_USER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.id === 'string' && typeof parsed.email === 'string') {
+    if (
+      parsed &&
+      typeof parsed.id === 'string' &&
+      (typeof parsed.email === 'string' || typeof parsed.phone === 'string')
+    ) {
       return parsed as CustomerUser;
     }
     return null;
@@ -425,6 +434,8 @@ export function App() {
   const [categories, setCategories] = useState<DynamicCategory[]>(
     () => (cachedInit?.categories && cachedInit.categories.length > 0 ? cachedInit.categories : DEFAULT_CATEGORIES)
   );
+  // Keep global display precision synchronized before child weight renders
+  useMemo(() => setActiveWeightPrecision(settings.weightPrecision), [settings.weightPrecision]);
   const [loading, setLoading] = useState(() => !cachedInit);
   const [loadError, setLoadError] = useState('');
 
@@ -534,6 +545,7 @@ export function App() {
 
   const handleSettingsUpdated = useCallback(
     (nextSettings: StoreSettings) => {
+      setActiveWeightPrecision(nextSettings.weightPrecision);
       setSettings(nextSettings);
       patchCache({ settings: nextSettings });
     },
@@ -565,6 +577,7 @@ export function App() {
       }
       setItems(itemsRes);
       setRates(ratesRes);
+      setActiveWeightPrecision(settingsRes.weightPrecision);
       setSettings(settingsRes);
       if (visualsRes) setVisuals(visualsRes);
       const nextCats =

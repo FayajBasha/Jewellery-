@@ -273,19 +273,38 @@ export function ShowroomSection({ settings }: ShowroomSectionProps) {
             </div>
           </motion.div>
 
-          <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#EAD5B8]/80">
-            <div>
-              © {new Date().getFullYear()} {settings.shopName}, Tadipatri Main Bazar. Offline Showroom Catalogue — Indicative rates subject to live showroom billing.
+          <div className="pt-6 space-y-3 text-xs text-[#EAD5B8]/80">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="text-center sm:text-left">
+                © {new Date().getFullYear()} {settings.shopName}, Tadipatri Main Bazar. Offline Showroom Catalogue — Indicative rates subject to live showroom billing.
+              </div>
+              <a
+                href="/admin"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[#EBC97D] font-semibold hover:underline cursor-pointer shrink-0"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Jeweller Admin Login ↗
+              </a>
             </div>
-            <a
-              href="/admin"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-[#EBC97D] font-semibold hover:underline cursor-pointer"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Jeweller Admin Login ↗
-            </a>
+
+            {(settings.footerCreditText || settings.footerPhone || settings.phone) && (
+              <div className="pt-3 border-t border-[#EBC97D]/20 flex flex-col min-[420px]:flex-row items-center justify-between gap-2 text-[11px] text-[#EAD5B8]/90">
+                <div className="font-semibold text-[#EBC97D] text-center min-[420px]:text-left">
+                  {settings.footerCreditText || 'Designed & Developed by Fayaj'}
+                </div>
+                {(settings.footerPhone || settings.phone) && (
+                  <a
+                    href={`tel:${(settings.footerPhone || settings.phone).replace(/\s+/g, '')}`}
+                    className="inline-flex items-center gap-1.5 font-mono-num font-semibold text-[#F5E8D5] hover:text-[#EBC97D] transition"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-[#EBC97D]" />
+                    <span>Contact: {settings.footerPhone || settings.phone}</span>
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </footer>

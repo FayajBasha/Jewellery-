@@ -1,8 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { CheckCircle2, LogOut, Sparkles, UserCheck, X } from 'lucide-react';
+import { CheckCircle2, LogOut, Mail, Phone, Shield, Sparkles, UserCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 import type { CustomerUser } from '../types/jewelry';
+import {
+  isValidEmailInput,
+  isValidIndianMobileInput,
+  normalizeIndianMobileInput,
+} from '../utils/pricing';
 
 interface CustomerAuthModalProps {
   open: boolean;
@@ -34,6 +39,8 @@ export function CustomerAuthModal({
   onSignOut,
 }: CustomerAuthModalProps) {
   const [name, setName] = useState('');
+  const [contactMode, setContactMode] = useState<'mobile' | 'email'>('mobile');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -92,11 +99,37 @@ export function CustomerAuthModal({
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPhone = normalizeIndianMobileInput(phone);
+
+    if (!cleanName) {
+      setError('Please enter your name.');
+      return;
+    }
+    if (!cleanEmail && !cleanPhone) {
+      setError('Please enter your 10-digit Indian mobile number or email address.');
+      return;
+    }
+    if (cleanPhone && !isValidIndianMobileInput(cleanPhone)) {
+      setError('Please enter a valid 10-digit Indian mobile number (starting with 6, 7, 8, or 9).');
+      return;
+    }
+    if (cleanEmail && !isValidEmailInput(cleanEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const signedUser = await api.signInProfile(name, email);
+      const signedUser = await api.signInProfile({
+        name: cleanName,
+        ...(cleanEmail ? { email: cleanEmail } : {}),
+        ...(cleanPhone ? { phone: cleanPhone } : {}),
+      });
       onSignedIn(signedUser);
       setName('');
+      setPhone('');
       setEmail('');
       onClose();
     } catch (err: any) {
@@ -149,10 +182,15 @@ export function CustomerAuthModal({
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="font-display text-xl font-bold truncate">{user.name}</div>
-                      <div className="text-xs text-[#EBC97D] truncate">{user.email}</div>
+                      {user.phone && (
+                        <div className="text-xs text-[#EBC97D] font-mono-num truncate">+91 {user.phone}</div>
+                      )}
+                      {user.email && (
+                        <div className="text-xs text-[#EBC97D]/95 truncate">{user.email}</div>
+                      )}
                       <div className="inline-flex items-center gap-1 text-[10px] text-emerald-300 mt-1">
                         <CheckCircle2 className="w-3 h-3" />
-                        Favourites synced to your account
+                        Favourites synced to your profile
                       </div>
                     </div>
                   </div>
@@ -172,20 +210,20 @@ export function CustomerAuthModal({
               ) : (
                 <>
                   <p className="text-xs sm:text-sm text-[#831B2C] leading-relaxed">
-                    Sign in with your Google account so your shortlisted jewellery &amp; favourites stay saved separately for you with today&apos;s live gold &amp; silver prices.
+                    Save &amp; access your shortlisted jewellery across visits using your <strong>Indian mobile number</strong> or <strong>email address</strong> — no password or OTP required.
                   </p>
 
                   {googleClientId && (
                     <div className="flex flex-col items-center gap-2 py-2">
                       <div ref={googleBtnRef} />
-                      <div className="text-[11px] text-[#6E3A37]">or continue with your email</div>
+                      <div className="text-[11px] text-[#6E3A37]">or continue with mobile or email</div>
                     </div>
                   )}
 
                   <form onSubmit={handleProfileSubmit} className="space-y-3">
                     <div>
                       <label className="block text-xs font-bold text-[#831B2C] mb-1">
-                        Your Name
+                        Your Name *
                       </label>
                       <input
                         type="text"
@@ -196,19 +234,75 @@ export function CustomerAuthModal({
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/60 text-sm text-[#521621] focus:outline-none focus:border-[#942134]"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[#831B2C] mb-1">
-                        Google Email Address *
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="yourname@gmail.com"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/60 text-sm text-[#521621] focus:outline-none focus:border-[#942134]"
-                      />
+
+                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#EAD5B8] border border-[#C89B42]/50">
+                      <button
+                        type="button"
+                        onClick={() => setContactMode('mobile')}
+                        className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                          contactMode === 'mobile'
+                            ? 'bg-[#942134] text-[#F5E8D5] shadow-xs'
+                            : 'text-[#831B2C] hover:bg-[#F5E8D5]/70'
+                        }`}
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        Mobile Number
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setContactMode('email')}
+                        className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                          contactMode === 'email'
+                            ? 'bg-[#942134] text-[#F5E8D5] shadow-xs'
+                            : 'text-[#831B2C] hover:bg-[#F5E8D5]/70'
+                        }`}
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        Email Address
+                      </button>
                     </div>
+
+                    {contactMode === 'mobile' ? (
+                      <div>
+                        <label className="block text-xs font-bold text-[#831B2C] mb-1">
+                          10-Digit Indian Mobile Number {email.trim() ? '(Optional)' : '*'}
+                        </label>
+                        <div className="flex items-stretch rounded-xl overflow-hidden bg-[#EFE0C6] border border-[#C89B42]/60 focus-within:border-[#942134]">
+                          <span className="px-3 flex items-center bg-[#EAD5B8] border-r border-[#C89B42]/45 text-xs font-mono-num font-bold text-[#831B2C] shrink-0">
+                            +91
+                          </span>
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={14}
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                            placeholder="98765 43210"
+                            className="w-full min-w-0 px-3 py-2.5 bg-transparent text-sm font-mono-num text-[#521621] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-xs font-bold text-[#831B2C] mb-1">
+                          Email Address {phone.trim() ? '(Optional)' : '*'}
+                        </label>
+                        <input
+                          type="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="yourname@gmail.com"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-[#EFE0C6] border border-[#C89B42]/60 text-sm text-[#521621] focus:outline-none focus:border-[#942134]"
+                        />
+                      </div>
+                    )}
+
+                    <p className="text-[11px] text-[#6E3A37] flex items-start gap-1.5 leading-snug">
+                      <Shield className="w-3.5 h-3.5 text-[#942134] shrink-0 mt-0.5" />
+                      <span>
+                        Shortlist identification only (no OTP). You can enter either Mobile or Email — both stay private to our showroom team.
+                      </span>
+                    </p>
 
                     {error && (
                       <div className="p-2.5 rounded-xl bg-red-100 border border-red-300 text-red-900 text-xs">
@@ -219,10 +313,10 @@ export function CustomerAuthModal({
                     <button
                       type="submit"
                       disabled={loading}
-                      className="w-full py-3 rounded-full bg-[#942134] text-[#F5E8D5] font-semibold text-sm hover:bg-[#831B2C] transition flex items-center justify-center gap-2 shadow-md"
+                      className="w-full py-3 rounded-full bg-[#942134] text-[#F5E8D5] font-semibold text-sm hover:bg-[#831B2C] transition flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-60"
                     >
                       <UserCheck className="w-4 h-4 text-[#EBC97D]" />
-                      {loading ? 'Signing in...' : 'Sign In & Sync My Favourites'}
+                      {loading ? 'Signing in...' : 'Continue & Sync My Favourites'}
                     </button>
                   </form>
                 </>

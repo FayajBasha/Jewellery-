@@ -1,5 +1,5 @@
 import type { Config, Context } from "@netlify/functions";
-import { readItems, readSettings } from "./_db.mts";
+import { normalizeWeightPrecision, readItems, readSettings } from "./_db.mts";
 
 function escHtml(val: string): string {
   return String(val || "")
@@ -72,12 +72,13 @@ export default async (req: Request, context: Context) => {
     ? rawImage
     : `${origin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`;
 
+  const precision = normalizeWeightPrecision(settings.weightPrecision);
   const purityLabel = formatPurity(item.metalPurity);
   const title = `${item.name} (${item.sku}) • ${settings.shopName}`;
   const description = `${purityLabel ? `${purityLabel} | ` : ""}Net Wt: ${item.netWeight.toFixed(
-    2
-  )}g | Gross Wt: ${item.grossWeight.toFixed(2)}g | Stone Wt: ${(item.stoneWeight || 0).toFixed(
-    2
+    precision
+  )}g | Gross Wt: ${item.grossWeight.toFixed(precision)}g | Stone Wt: ${(item.stoneWeight || 0).toFixed(
+    precision
   )}g • ${item.category} — Inspect at ${settings.shopName}, Tadipatri Main Bazar.`;
 
   const html = `<!doctype html>

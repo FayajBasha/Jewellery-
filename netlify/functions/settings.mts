@@ -1,6 +1,6 @@
 import type { Config } from "@netlify/functions";
 import { unauthorizedResponse, verifyAdminToken } from "./_auth.mts";
-import { readSettings, writeSettings } from "./_db.mts";
+import { normalizeWeightPrecision, readSettings, writeSettings } from "./_db.mts";
 
 export default async (req: Request) => {
   if (req.method === "GET") {
@@ -11,7 +11,7 @@ export default async (req: Request) => {
   if (req.method === "PUT") {
     if (!verifyAdminToken(req)) return unauthorizedResponse();
 
-    const body = await req.json().catch(() => null);
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body) return Response.json({ error: "Invalid request" }, { status: 400 });
 
     const current = await readSettings();
@@ -26,6 +26,22 @@ export default async (req: Request) => {
       openingHours: String(body.openingHours ?? current.openingHours),
       mapUrl: String(body.mapUrl ?? current.mapUrl),
       websiteUrl: String(body.websiteUrl ?? current.websiteUrl ?? ""),
+      weightPrecision:
+        body.weightPrecision !== undefined
+          ? normalizeWeightPrecision(body.weightPrecision)
+          : normalizeWeightPrecision(current.weightPrecision),
+      footerCreditText:
+        body.footerCreditText !== undefined
+          ? String(body.footerCreditText).trim() || "Designed & Developed by Fayaj"
+          : current.footerCreditText || "Designed & Developed by Fayaj",
+      footerPhone:
+        body.footerPhone !== undefined
+          ? String(body.footerPhone).trim()
+          : current.footerPhone ?? current.phone,
+      reminderTemplate:
+        body.reminderTemplate !== undefined
+          ? String(body.reminderTemplate).trim() || "Come and Visit Our Shop!"
+          : current.reminderTemplate || "Come and Visit Our Shop!",
       updatedAt: new Date().toISOString(),
     };
 

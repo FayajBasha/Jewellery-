@@ -1,4 +1,11 @@
 import type { Config } from "@netlify/functions";
+import {
+  isValidCustomerEmail,
+  isValidIndianMobile,
+  normalizeCustomerEmail,
+  normalizeIndianMobile,
+  upsertCustomerRecord,
+} from "./_db.mts";
 
 function decodeJwtPayload(token: string): Record<string, any> | null {
   const parts = token.split(".");
@@ -16,10 +23,9 @@ export default async (req: Request) => {
     return new Response("Method not allowed", { status: 405 });
   }
 
-  const body = await req.json().catch(() => null);
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const credential = String(body?.credential || "").trim();
 
-  // Google Identity Services ID token path
   if (credential) {
     try {
       const verifyRes = await fetch(
@@ -28,11 +34,19 @@ export default async (req: Request) => {
       if (verifyRes.ok) {
         const info = (await verifyRes.json()) as Record<string, any>;
         if (info.sub && info.email) {
+          const email = normalizeCustomerEmail(info.email);
+          const name = String(info.name || email.split("@")[0]);
+          const record = await upsertCustomerRecord({
+            id: `google:${info.sub}`,
+            name,
+            email,
+            provider: "google",
+          });
           return Response.json({
             user: {
-              id: `google:${info.sub}`,
-              name: info.name || info.email.split("@")[0],
-              email: info.email,
+              id: record.id,
+              name: record.name,
+              email,
               picture: info.picture || undefined,
               provider: "google",
             },
@@ -45,11 +59,19 @@ export default async (req: Request) => {
 
     const decoded = decodeJwtPayload(credential);
     if (decoded?.sub && decoded?.email) {
+      const email = normalizeCustomerEmail(decoded.email);
+      const name = String(decoded.name || email.split("@")[0]);
+      const record = await upsertCustomerRecord({
+        id: `google:${decoded.sub}`,
+        name,
+        email,
+        provider: "google",
+      });
       return Response.json({
         user: {
-          id: `google:${decoded.sub}`,
-          name: decoded.name || decoded.email.split("@")[0],
-          email: decoded.email,
+          id: record.id,
+          name: record.name,
+          email,
           picture: decoded.picture || undefined,
           provider: "google",
         },
@@ -59,19 +81,47 @@ export default async (req: Request) => {
     return Response.json({ error: "Invalid Google credential." }, { status: 401 });
   }
 
-  // Fallback personal account sign-in (when Google Client ID isn't configured yet)
-  const email = String(body?.email || "").trim().toLowerCase();
-  const name = String(body?.name || "").trim();
-  if (!email || !email.includes("@")) {
+  const rawEmail = String(body?.email || "").trim();
+  const rawPhone = String(body?.phone ?? body?.mobile ?? "").trim();
+  const submittedName = String(body?.name || "").trim();
+
+  const email = rawEmail ? normalizeCustomerEmail(rawEmail) : "";
+  const phone = rawPhone ? normalizeIndianMobile(rawPhone) : "";
+
+  if (!email && !phone) {
+    return Response.json(
+      { error: "Please enter either an email address or a 10-digit Indian mobile number." },
+      { status: 400 }
+    );
+  }
+  if (email && !isValidCustomerEmail(email)) {
     return Response.json({ error: "Please enter a valid email address." }, { status: 400 });
   }
+  if (phone && !isValidIndianMobile(phone)) {
+    return Response.json(
+      { error: "Please enter a valid 10-digit Indian mobile number (starting with 6-9)." },
+      { status: 400 }
+    );
+  }
+  if (!submittedName && !email) {
+    return Response.json({ error: "Please enter your name along with your mobile number." }, { status: 400 });
+  }
+
+  const provider: "profile" | "phone" = email ? "profile" : "phone";
+  const record = await upsertCustomerRecord({
+    name: submittedName || undefined,
+    email: email || undefined,
+    phone: phone || undefined,
+    provider,
+  });
 
   return Response.json({
     user: {
-      id: `user:${email}`,
-      name: name || email.split("@")[0],
-      email,
-      provider: "profile",
+      id: record.id,
+      name: submittedName || record.name,
+      ...(email ? { email } : {}),
+      ...(phone ? { phone } : {}),
+      provider: record.provider,
     },
   });
 };

@@ -66,6 +66,8 @@ export interface StoredItem {
   updatedAt: string;
 }
 
+export type WeightPrecision = 2 | 3 | 4;
+
 export interface StoredSettings {
   shopName: string;
   tagline: string;
@@ -77,7 +79,23 @@ export interface StoredSettings {
   openingHours: string;
   mapUrl: string;
   websiteUrl?: string;
+  weightPrecision?: WeightPrecision;
+  footerCreditText?: string;
+  footerPhone?: string;
+  reminderTemplate?: string;
   updatedAt: string;
+}
+
+export interface StoredCustomer {
+  id: string;
+  name: string;
+  email?: string;
+  phone?: string;
+  provider: "google" | "profile" | "phone";
+  status: "active";
+  favoriteCount: number;
+  createdAt: string;
+  lastSeenAt: string;
 }
 
 export interface StoredInquiry {
@@ -112,6 +130,10 @@ function defaultSettings(): StoredSettings {
     openingHours: "Mon - Sun: 10:00 AM - 8:30 PM",
     mapUrl: "https://www.google.com/maps/search/?api=1&query=Tadipatri+Main+Bazar+Andhra+Pradesh+515411",
     websiteUrl: "",
+    weightPrecision: 3,
+    footerCreditText: "Designed & Developed by Fayaj",
+    footerPhone: "+91 98765 43210",
+    reminderTemplate: "Come and Visit Our Shop!",
     updatedAt: new Date().toISOString(),
   };
 }
@@ -637,18 +659,41 @@ export async function writeItems(items: StoredItem[]): Promise<StoredItem[]> {
   return items;
 }
 
+export function normalizeWeightPrecision(val: unknown): WeightPrecision {
+  const num = Number(val);
+  if (num === 2 || num === 4) return num;
+  return 3;
+}
+
 export async function readSettings(): Promise<StoredSettings> {
   if (settingsCache) return settingsCache;
   const s = store();
   const data = (await s.get("settings.json", { type: "json" })) as StoredSettings | null;
+  const fallback = defaultSettings();
   if (data && data.shopName) {
-    settingsCache = data;
-    return data;
+    const merged: StoredSettings = {
+      ...fallback,
+      ...data,
+      weightPrecision: normalizeWeightPrecision(data.weightPrecision),
+      footerCreditText:
+        typeof data.footerCreditText === "string" && data.footerCreditText.trim()
+          ? data.footerCreditText
+          : fallback.footerCreditText,
+      footerPhone:
+        typeof data.footerPhone === "string"
+          ? data.footerPhone
+          : data.phone || fallback.phone,
+      reminderTemplate:
+        typeof data.reminderTemplate === "string" && data.reminderTemplate.trim()
+          ? data.reminderTemplate
+          : fallback.reminderTemplate,
+    };
+    settingsCache = merged;
+    return merged;
   }
-  const seed = defaultSettings();
-  await s.setJSON("settings.json", seed);
-  settingsCache = seed;
-  return seed;
+  await s.setJSON("settings.json", fallback);
+  settingsCache = fallback;
+  return fallback;
 }
 
 export async function writeSettings(settings: StoredSettings): Promise<StoredSettings> {
@@ -678,6 +723,138 @@ function safeUserKey(userId: string): string {
   return `favorites/${Buffer.from(userId, "utf8").toString("base64url")}.json`;
 }
 
+let customersCache: StoredCustomer[] | null = null;
+
+export function normalizeCustomerEmail(value: unknown): string {
+  return String(value || "").trim().toLowerCase();
+}
+
+export function isValidCustomerEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
+export function normalizeIndianMobile(value: unknown): string {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+  return digits;
+}
+
+export function isValidIndianMobile(phone10: string): boolean {
+  return /^[6-9]\d{9}$/.test(phone10);
+}
+
+export async function readCustomers(): Promise<StoredCustomer[]> {
+  if (customersCache) return customersCache;
+  const s = store();
+  const data = (await s.get("customers.json", { type: "json" })) as StoredCustomer[] | null;
+  const parsed = Array.isArray(data) ? data : [];
+  customersCache = parsed;
+  return parsed;
+}
+
+export async function writeCustomers(customers: StoredCustomer[]): Promise<StoredCustomer[]> {
+  customersCache = customers;
+  await store().setJSON("customers.json", customers);
+  return customers;
+}
+
+export async function upsertCustomerRecord(input: {
+  id?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  provider: "google" | "profile" | "phone";
+}): Promise<StoredCustomer> {
+  const customers = await readCustomers();
+  const email = normalizeCustomerEmail(input.email);
+  const phone = normalizeIndianMobile(input.phone);
+  const validEmail = email && isValidCustomerEmail(email) ? email : "";
+  const validPhone = phone && isValidIndianMobile(phone) ? phone : "";
+  const now = new Date().toISOString();
+
+  let existingIdx = -1;
+  if (input.id) existingIdx = customers.findIndex((c) => c.id === input.id);
+  if (existingIdx === -1 && validEmail) {
+    existingIdx = customers.findIndex((c) => c.email && normalizeCustomerEmail(c.email) === validEmail);
+  }
+  if (existingIdx === -1 && validPhone) {
+    existingIdx = customers.findIndex((c) => c.phone && normalizeIndianMobile(c.phone) === validPhone);
+  }
+
+  if (existingIdx >= 0) {
+    const cur = customers[existingIdx];
+    const nextEmail = cur.email || (validEmail || undefined);
+    const nextPhone = cur.phone || (validPhone || undefined);
+    const nextName = String(input.name || "").trim() || cur.name;
+    const updated: StoredCustomer = {
+      ...cur,
+      name: nextName,
+      ...(nextEmail ? { email: nextEmail } : {}),
+      ...(nextPhone ? { phone: nextPhone } : {}),
+      lastSeenAt: now,
+    };
+    const next = [...customers];
+    next[existingIdx] = updated;
+    await writeCustomers(next);
+    return updated;
+  }
+
+  const derivedId =
+    input.id ||
+    (validEmail ? `user:${validEmail}` : validPhone ? `phone:${validPhone}` : `user:${Date.now()}`);
+  const favs = await readUserFavorites(derivedId);
+  const created: StoredCustomer = {
+    id: derivedId,
+    name:
+      String(input.name || "").trim() ||
+      (validEmail ? validEmail.split("@")[0] : validPhone ? `Customer ${validPhone.slice(-4)}` : "Valued Customer"),
+    ...(validEmail ? { email: validEmail } : {}),
+    ...(validPhone ? { phone: validPhone } : {}),
+    provider: input.provider,
+    status: "active",
+    favoriteCount: favs.length,
+    createdAt: now,
+    lastSeenAt: now,
+  };
+  await writeCustomers([created, ...customers]);
+  return created;
+}
+
+export async function syncCustomerFavoriteCount(userId: string, count: number): Promise<void> {
+  if (!userId) return;
+  const customers = await readCustomers();
+  const idx = customers.findIndex((c) => c.id === userId);
+  const now = new Date().toISOString();
+  if (idx >= 0) {
+    if (customers[idx].favoriteCount === count) return;
+    const next = [...customers];
+    next[idx] = { ...next[idx], favoriteCount: count, lastSeenAt: now };
+    await writeCustomers(next);
+    return;
+  }
+  const emailFromId = userId.startsWith("user:") ? normalizeCustomerEmail(userId.slice(5)) : "";
+  const phoneFromId = userId.startsWith("phone:") ? normalizeIndianMobile(userId.slice(6)) : "";
+  if (emailFromId || phoneFromId || userId.startsWith("google:")) {
+    const created: StoredCustomer = {
+      id: userId,
+      name: emailFromId
+        ? emailFromId.split("@")[0]
+        : phoneFromId
+          ? `Customer ${phoneFromId.slice(-4)}`
+          : "Google Customer",
+      ...(emailFromId ? { email: emailFromId } : {}),
+      ...(phoneFromId ? { phone: phoneFromId } : {}),
+      provider: userId.startsWith("google:") ? "google" : phoneFromId ? "phone" : "profile",
+      status: "active",
+      favoriteCount: count,
+      createdAt: now,
+      lastSeenAt: now,
+    };
+    await writeCustomers([created, ...customers]);
+  }
+}
+
 export async function readUserFavorites(userId: string): Promise<number[]> {
   if (!userId) return [];
   const s = store();
@@ -690,6 +867,7 @@ export async function writeUserFavorites(userId: string, favoriteIds: number[]):
   const s = store();
   const clean = Array.from(new Set(favoriteIds.map((n) => Number(n)).filter(Number.isFinite)));
   await s.setJSON(safeUserKey(userId), clean);
+  await syncCustomerFavoriteCount(userId, clean.length);
   return clean;
 }
 

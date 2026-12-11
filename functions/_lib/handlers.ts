@@ -12,7 +12,13 @@ import {
 } from "./auth";
 import type { CFContext } from "./cf-types";
 import {
+  isValidCustomerEmail,
+  isValidIndianMobile,
+  normalizeCustomerEmail,
+  normalizeIndianMobile,
+  normalizeWeightPrecision,
   readCategories,
+  readCustomers,
   readInquiries,
   readItems,
   readRates,
@@ -20,6 +26,7 @@ import {
   readUserFavorites,
   readVisuals,
   resolveItemCategoryId,
+  upsertCustomerRecord,
   writeCategories,
   writeInquiries,
   writeItems,
@@ -28,6 +35,7 @@ import {
   writeUserFavorites,
   writeVisuals,
   type StoredCategory,
+  type StoredCustomer,
   type StoredInquiry,
   type StoredItem,
   type StoredVisuals,
@@ -137,7 +145,7 @@ export async function handleAdminAuth(ctx: CFContext): Promise<Response> {
 }
 
 export async function handleUserAuth(ctx: CFContext): Promise<Response> {
-  const { request: req } = ctx;
+  const { request: req, env } = ctx;
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -151,11 +159,19 @@ export async function handleUserAuth(ctx: CFContext): Promise<Response> {
       if (verifyRes.ok) {
         const info = (await verifyRes.json()) as Record<string, unknown>;
         if (info.sub && info.email) {
+          const email = normalizeCustomerEmail(info.email);
+          const name = String(info.name || email.split("@")[0]);
+          const record = await upsertCustomerRecord(env, {
+            id: `google:${info.sub}`,
+            name,
+            email,
+            provider: "google",
+          });
           return Response.json({
             user: {
-              id: `google:${info.sub}`,
-              name: String(info.name || String(info.email).split("@")[0]),
-              email: String(info.email),
+              id: record.id,
+              name: record.name,
+              email,
               picture: typeof info.picture === "string" ? info.picture : undefined,
               provider: "google",
             },
@@ -172,11 +188,19 @@ export async function handleUserAuth(ctx: CFContext): Promise<Response> {
         const padded = parts[1].replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (parts[1].length % 4)) % 4);
         const decoded = JSON.parse(atob(padded));
         if (decoded?.sub && decoded?.email) {
+          const email = normalizeCustomerEmail(decoded.email);
+          const name = String(decoded.name || email.split("@")[0]);
+          const record = await upsertCustomerRecord(env, {
+            id: `google:${decoded.sub}`,
+            name,
+            email,
+            provider: "google",
+          });
           return Response.json({
             user: {
-              id: `google:${decoded.sub}`,
-              name: decoded.name || decoded.email.split("@")[0],
-              email: decoded.email,
+              id: record.id,
+              name: record.name,
+              email,
               picture: decoded.picture || undefined,
               provider: "google",
             },
@@ -189,18 +213,49 @@ export async function handleUserAuth(ctx: CFContext): Promise<Response> {
     return Response.json({ error: "Invalid Google credential." }, { status: 401 });
   }
 
-  const email = String(body?.email || "").trim().toLowerCase();
-  const name = String(body?.name || "").trim();
-  if (!email || !email.includes("@")) {
+  const rawEmail = String(body?.email || "").trim();
+  const rawPhone = String(body?.phone ?? body?.mobile ?? "").trim();
+  const submittedName = String(body?.name || "").trim();
+
+  const email = rawEmail ? normalizeCustomerEmail(rawEmail) : "";
+  const phone = rawPhone ? normalizeIndianMobile(rawPhone) : "";
+
+  if (!email && !phone) {
+    return Response.json(
+      { error: "Please enter either an email address or a 10-digit Indian mobile number." },
+      { status: 400 }
+    );
+  }
+  if (email && !isValidCustomerEmail(email)) {
     return Response.json({ error: "Please enter a valid email address." }, { status: 400 });
   }
+  if (phone && !isValidIndianMobile(phone)) {
+    return Response.json(
+      { error: "Please enter a valid 10-digit Indian mobile number (starting with 6-9)." },
+      { status: 400 }
+    );
+  }
+  if (!submittedName && !email) {
+    return Response.json({ error: "Please enter your name along with your mobile number." }, { status: 400 });
+  }
 
+  const provider: "profile" | "phone" = email ? "profile" : "phone";
+  const record = await upsertCustomerRecord(env, {
+    name: submittedName || undefined,
+    email: email || undefined,
+    phone: phone || undefined,
+    provider,
+  });
+
+  // Security: return only the contact identifier supplied in this request so unverified
+  // lookup cannot expose an unentered email or mobile number from another customer record.
   return Response.json({
     user: {
-      id: `user:${email}`,
-      name: name || email.split("@")[0],
-      email,
-      provider: "profile",
+      id: record.id,
+      name: submittedName || record.name,
+      ...(email ? { email } : {}),
+      ...(phone ? { phone } : {}),
+      provider: record.provider,
     },
   });
 }
@@ -412,7 +467,7 @@ export async function handleItems(ctx: CFContext, idParam?: number | null): Prom
 
     const grossWeight = Math.max(0, Number(body.grossWeight) || 0);
     const stoneWeight = Math.max(0, Number(body.stoneWeight) || 0);
-    const netWeight = Math.max(0, Math.round((grossWeight - stoneWeight) * 1000) / 1000);
+    const netWeight = Math.max(0, Math.round((grossWeight - stoneWeight) * 100000) / 100000);
     const nextId = items.reduce((m, i) => Math.max(m, i.id), 0) + 1;
     const now = new Date().toISOString();
     const sku =
@@ -474,7 +529,7 @@ export async function handleItems(ctx: CFContext, idParam?: number | null): Prom
 
     const grossWeight = Math.max(0, Number(body.grossWeight) || 0);
     const stoneWeight = Math.max(0, Number(body.stoneWeight) || 0);
-    const netWeight = Math.max(0, Math.round((grossWeight - stoneWeight) * 1000) / 1000);
+    const netWeight = Math.max(0, Math.round((grossWeight - stoneWeight) * 100000) / 100000);
     const gallery = Array.isArray(body.galleryImages) && body.galleryImages.length > 0 ? body.galleryImages : [body.coverImageUrl];
 
     const categories = await readCategories(env);
@@ -582,6 +637,22 @@ export async function handleSettings(ctx: CFContext): Promise<Response> {
       openingHours: String(body.openingHours ?? current.openingHours),
       mapUrl: String(body.mapUrl ?? current.mapUrl),
       websiteUrl: String(body.websiteUrl ?? current.websiteUrl ?? ""),
+      weightPrecision:
+        body.weightPrecision !== undefined
+          ? normalizeWeightPrecision(body.weightPrecision)
+          : normalizeWeightPrecision(current.weightPrecision),
+      footerCreditText:
+        body.footerCreditText !== undefined
+          ? String(body.footerCreditText).trim() || "Designed & Developed by Fayaj"
+          : current.footerCreditText || "Designed & Developed by Fayaj",
+      footerPhone:
+        body.footerPhone !== undefined
+          ? String(body.footerPhone).trim()
+          : current.footerPhone ?? current.phone,
+      reminderTemplate:
+        body.reminderTemplate !== undefined
+          ? String(body.reminderTemplate).trim() || "Come and Visit Our Shop!"
+          : current.reminderTemplate || "Come and Visit Our Shop!",
       updatedAt: new Date().toISOString(),
     };
     await writeSettings(env, updated);
@@ -666,20 +737,61 @@ export async function handleFavorites(ctx: CFContext): Promise<Response> {
   return new Response("Method not allowed", { status: 405 });
 }
 
+const ALLOWED_IMAGE_MIME = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/avif"]);
+const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
+
 export async function handleUploadImage(ctx: CFContext): Promise<Response> {
   const { request: req, env } = ctx;
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   if (!(await verifyAdminToken(req, env))) return unauthorizedResponse();
 
-  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-  const dataUrl = String(body?.dataUrl || "");
-  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!match) return Response.json({ error: "Invalid image data URL." }, { status: 400 });
+  let contentType = "";
+  let bytes: Uint8Array;
+  const reqType = (req.headers.get("content-type") || "").toLowerCase();
+  const baseMime = reqType.split(";")[0].trim();
 
-  const contentType = match[1];
-  const binary = atob(match[2]);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (baseMime.startsWith("image/")) {
+    contentType = baseMime === "image/jpg" ? "image/jpeg" : baseMime;
+    if (!ALLOWED_IMAGE_MIME.has(contentType)) {
+      return Response.json({ error: "Unsupported image format. Use JPEG, PNG, WebP, or AVIF." }, { status: 400 });
+    }
+    const rawBuf = await req.arrayBuffer();
+    if (rawBuf.byteLength <= 0 || rawBuf.byteLength > MAX_UPLOAD_BYTES) {
+      return Response.json({ error: "Image file must be between 1 byte and 12 MB." }, { status: 400 });
+    }
+    bytes = new Uint8Array(rawBuf);
+  } else if (reqType.includes("multipart/form-data")) {
+    const formData = await req.formData().catch(() => null);
+    const fileEntry = formData?.get("file");
+    if (!fileEntry || typeof fileEntry === "string") {
+      return Response.json({ error: "Image file is required." }, { status: 400 });
+    }
+    const rawMime = String(fileEntry.type || "").toLowerCase();
+    contentType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+    if (!ALLOWED_IMAGE_MIME.has(rawMime)) {
+      return Response.json({ error: "Unsupported image format. Use JPEG, PNG, WebP, or AVIF." }, { status: 400 });
+    }
+    if (fileEntry.size <= 0 || fileEntry.size > MAX_UPLOAD_BYTES) {
+      return Response.json({ error: "Image file must be between 1 byte and 12 MB." }, { status: 400 });
+    }
+    bytes = new Uint8Array(await fileEntry.arrayBuffer());
+  } else {
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const dataUrl = String(body?.dataUrl || "");
+    const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) return Response.json({ error: "Invalid image data URL." }, { status: 400 });
+
+    contentType = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+    if (!ALLOWED_IMAGE_MIME.has(contentType)) {
+      return Response.json({ error: "Unsupported image format. Use JPEG, PNG, WebP, or AVIF." }, { status: 400 });
+    }
+    const binary = atob(match[2]);
+    if (binary.length > MAX_UPLOAD_BYTES) {
+      return Response.json({ error: "Image file must be under 12 MB." }, { status: 400 });
+    }
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  }
 
   const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
   const randBytes = new Uint8Array(5);
@@ -688,11 +800,11 @@ export async function handleUploadImage(ctx: CFContext): Promise<Response> {
   const key = `jewel-${Date.now()}-${hex}.${ext}`;
 
   if (env.RAZA_IMAGES) {
-    await env.RAZA_IMAGES.put(key, bytes.buffer, {
+    await env.RAZA_IMAGES.put(key, bytes, {
       httpMetadata: { contentType, cacheControl: "public, max-age=31536000, immutable" },
     });
   } else if (env.RAZA_DATA) {
-    await env.RAZA_DATA.put(`img:${key}`, bytes.buffer, { metadata: { contentType } });
+    await env.RAZA_DATA.put(`img:${key}`, bytes, { metadata: { contentType } });
   } else {
     return Response.json({ error: "Neither RAZA_IMAGES R2 nor RAZA_DATA KV binding is configured." }, { status: 500 });
   }
@@ -770,12 +882,13 @@ export async function handleShareItem(ctx: CFContext<{ id: string }>): Promise<R
   const imageUrl = rawImage.startsWith("http")
     ? rawImage
     : `${origin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`;
+  const precision = normalizeWeightPrecision(settings.weightPrecision);
   const purityLabel = formatPurityForShare(item.metalPurity);
   const title = `${item.name} (${item.sku}) • ${settings.shopName}`;
   const description = `${purityLabel ? `${purityLabel} | ` : ""}Net Wt: ${item.netWeight.toFixed(
-    2
-  )}g | Gross Wt: ${item.grossWeight.toFixed(2)}g | Stone Wt: ${(item.stoneWeight || 0).toFixed(
-    2
+    precision
+  )}g | Gross Wt: ${item.grossWeight.toFixed(precision)}g | Stone Wt: ${(item.stoneWeight || 0).toFixed(
+    precision
   )}g • ${item.category} — Inspect at ${settings.shopName}, Tadipatri Main Bazar.`;
 
   const html = `<!doctype html>
@@ -816,4 +929,204 @@ export async function handleShareItem(ctx: CFContext<{ id: string }>): Promise<R
       "Cache-Control": "public, max-age=120",
     },
   });
+}
+
+
+export async function handleCustomers(ctx: CFContext): Promise<Response> {
+  const { request: req, env } = ctx;
+  if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
+  if (!(await verifyAdminToken(req, env))) return unauthorizedResponse();
+
+  const url = new URL(req.url);
+  const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+  const page = Math.max(1, Number(url.searchParams.get("page") || 1) || 1);
+  const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get("pageSize") || 20) || 20));
+
+  const allCustomers = await readCustomers(env);
+  const filtered = q
+    ? allCustomers.filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          (c.email && c.email.toLowerCase().includes(q)) ||
+          (c.phone && c.phone.includes(q.replace(/\D/g, "") || q))
+      )
+    : allCustomers;
+
+  const sorted = [...filtered].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+  const total = sorted.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const slice = sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const enriched = await Promise.all(
+    slice.map(async (c: StoredCustomer) => {
+      const favoriteIds = await readUserFavorites(env, c.id);
+      return {
+        ...c,
+        favoriteIds,
+        favoriteCount: favoriteIds.length,
+      };
+    })
+  );
+
+  return Response.json(
+    {
+      customers: enriched,
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+    },
+    { headers: PUBLIC_CACHE_HEADERS }
+  );
+}
+
+export async function handleReminders(ctx: CFContext): Promise<Response> {
+  const { request: req, env } = ctx;
+  if (!(await verifyAdminToken(req, env))) return unauthorizedResponse();
+
+  const hasWhatsAppCloud = Boolean(env.WHATSAPP_CLOUD_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID);
+  const hasTwilio = Boolean(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM_NUMBER);
+
+  if (req.method === "GET") {
+    return Response.json(
+      {
+        providers: {
+          whatsappCloudConfigured: hasWhatsAppCloud,
+          twilioConfigured: hasTwilio,
+        },
+      },
+      { headers: PUBLIC_CACHE_HEADERS }
+    );
+  }
+
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const phone10 = normalizeIndianMobile(body?.toPhone);
+  const message = String(body?.message || "").trim();
+  const channel = body?.channel === "sms" ? "sms" : "whatsapp";
+
+  if (!isValidIndianMobile(phone10)) {
+    return Response.json(
+      { ok: false, status: "failed", error: "Customer does not have a valid 10-digit Indian mobile number." },
+      { status: 400 }
+    );
+  }
+  if (!message) {
+    return Response.json(
+      { ok: false, status: "failed", error: "Reminder message cannot be empty." },
+      { status: 400 }
+    );
+  }
+
+  const e164 = `+91${phone10}`;
+
+  if (channel === "whatsapp" && hasWhatsAppCloud) {
+    try {
+      const res = await fetch(
+        `https://graph.facebook.com/v20.0/${encodeURIComponent(env.WHATSAPP_PHONE_NUMBER_ID!)}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${env.WHATSAPP_CLOUD_TOKEN}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            messaging_product: "whatsapp",
+            recipient_type: "individual",
+            to: `91${phone10}`,
+            type: "text",
+            text: { preview_url: false, body: message },
+          }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (!res.ok) {
+        return Response.json(
+          {
+            ok: false,
+            status: "failed",
+            provider: "whatsapp-cloud",
+            error: data?.error?.message || `WhatsApp Cloud API returned ${res.status}`,
+          },
+          { status: 502 }
+        );
+      }
+      return Response.json({
+        ok: true,
+        status: "sent",
+        provider: "whatsapp-cloud",
+        channel,
+        toPhone: e164,
+        messageId: data?.messages?.[0]?.id || undefined,
+        sentAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      return Response.json(
+        { ok: false, status: "failed", provider: "whatsapp-cloud", error: err?.message || "Network error" },
+        { status: 502 }
+      );
+    }
+  }
+
+  if (hasTwilio) {
+    try {
+      const fromNumber =
+        channel === "whatsapp"
+          ? env.TWILIO_WHATSAPP_FROM || `whatsapp:${env.TWILIO_FROM_NUMBER}`
+          : env.TWILIO_FROM_NUMBER!;
+      const toNumber = channel === "whatsapp" ? `whatsapp:${e164}` : e164;
+      const auth = btoa(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`);
+      const form = new URLSearchParams({ From: fromNumber, To: toNumber, Body: message });
+      const res = await fetch(
+        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(env.TWILIO_ACCOUNT_SID!)}/Messages.json`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Basic ${auth}`,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: form.toString(),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (!res.ok) {
+        return Response.json(
+          {
+            ok: false,
+            status: "failed",
+            provider: "twilio",
+            error: data?.message || `Twilio returned ${res.status}`,
+          },
+          { status: 502 }
+        );
+      }
+      return Response.json({
+        ok: true,
+        status: "sent",
+        provider: "twilio",
+        channel,
+        toPhone: e164,
+        messageId: data?.sid || undefined,
+        sentAt: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      return Response.json(
+        { ok: false, status: "failed", provider: "twilio", error: err?.message || "Network error" },
+        { status: 502 }
+      );
+    }
+  }
+
+  return Response.json(
+    {
+      ok: false,
+      status: "unconfigured",
+      channel,
+      error:
+        "Server messaging provider is not configured (requires Meta WhatsApp Cloud API or Twilio credentials in environment variables). Use 'Send via WhatsApp / SMS App' for direct device messaging.",
+    },
+    { status: 501 }
+  );
 }

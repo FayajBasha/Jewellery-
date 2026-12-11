@@ -26,7 +26,10 @@ export interface ProcessedJewelryImage {
   cutoutDataUrl: string;
   studioDataUrl: string;
   usedAiSegmentation: boolean;
+  durationMs: number;
 }
+
+export type AiWarmStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 const IMGLY_CDN_PATHS = [
   'https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/',
@@ -35,6 +38,57 @@ const IMGLY_CDN_PATHS = [
 ];
 
 let cachedWorkingCdn: string | null = null;
+let aiWarmStatus: AiWarmStatus = 'idle';
+let preloadPromise: Promise<AiWarmStatus> | null = null;
+const rawMaskCache = new Map<string, string>();
+const RAW_MASK_CACHE_LIMIT = 12;
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('Processing cancelled by admin', 'AbortError');
+  }
+}
+
+export function getAiStudioWarmStatus(): AiWarmStatus {
+  return aiWarmStatus;
+}
+
+export async function preloadAiStudioModel(): Promise<AiWarmStatus> {
+  if (aiWarmStatus === 'ready') return 'ready';
+  if (preloadPromise) return preloadPromise;
+  aiWarmStatus = 'loading';
+  preloadPromise = (async () => {
+    try {
+      const { preload } = await import('@imgly/background-removal');
+      const cdnCandidates = cachedWorkingCdn
+        ? [cachedWorkingCdn, ...IMGLY_CDN_PATHS.filter((p) => p !== cachedWorkingCdn)]
+        : IMGLY_CDN_PATHS;
+      for (const publicPath of cdnCandidates) {
+        try {
+          await preload({
+            publicPath,
+            model: 'isnet_quint8',
+            device: 'cpu',
+            proxyToWorker: true,
+          });
+          cachedWorkingCdn = publicPath;
+          aiWarmStatus = 'ready';
+          return 'ready';
+        } catch {
+          // try next CDN
+        }
+      }
+      aiWarmStatus = 'error';
+      return 'error';
+    } catch {
+      aiWarmStatus = 'error';
+      return 'error';
+    } finally {
+      preloadPromise = null;
+    }
+  })();
+  return preloadPromise;
+}
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -55,27 +109,94 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-export async function prepareDirectJewelryImage(file: File, maxDim = 960): Promise<string> {
-  const rawUrl = await blobToDataUrl(file);
+async function encodeCanvasToBlob(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  mime: 'image/png' | 'image/jpeg' | 'image/webp',
+  quality: number
+): Promise<Blob> {
+  if ('convertToBlob' in canvas && typeof canvas.convertToBlob === 'function') {
+    return canvas.convertToBlob({ type: mime, quality });
+  }
+  return new Promise<Blob>((resolve, reject) => {
+    (canvas as HTMLCanvasElement).toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Canvas encoding failed'))),
+      mime,
+      quality
+    );
+  });
+}
+
+async function resizeBlobFast(
+  sourceBlob: Blob,
+  maxDim: number,
+  options?: { preserveAlpha?: boolean; mime?: 'image/png' | 'image/jpeg' | 'image/webp'; quality?: number; signal?: AbortSignal }
+): Promise<Blob> {
+  throwIfAborted(options?.signal);
+  const preserveAlpha = options?.preserveAlpha ?? (sourceBlob.type === 'image/png' || sourceBlob.type === 'image/webp');
+  const outMime = options?.mime ?? (preserveAlpha ? 'image/webp' : 'image/jpeg');
+  const quality = options?.quality ?? 0.92;
+
+  if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(sourceBlob);
+    try {
+      throwIfAborted(options?.signal);
+      const maxSide = Math.max(bitmap.width, bitmap.height);
+      const scale = Math.min(1, maxDim / Math.max(1, maxSide));
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      if (maxSide <= maxDim && sourceBlob.type === outMime && sourceBlob.size <= 1_800_000) {
+        return sourceBlob;
+      }
+      const canvas: HTMLCanvasElement | OffscreenCanvas =
+        typeof OffscreenCanvas !== 'undefined'
+          ? new OffscreenCanvas(w, h)
+          : Object.assign(document.createElement('canvas'), { width: w, height: h });
+      const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+      if (!ctx) return sourceBlob;
+      if (preserveAlpha) ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      return await encodeCanvasToBlob(canvas, outMime, quality);
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  const rawUrl = await blobToDataUrl(sourceBlob);
   const img = await loadImage(rawUrl);
-  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const maxSide = Math.max(img.width, img.height);
+  const scale = Math.min(1, maxDim / Math.max(1, maxSide));
   const w = Math.max(1, Math.round(img.width * scale));
   const h = Math.max(1, Math.round(img.height * scale));
-
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return rawUrl;
-
-  if (file.type === 'image/png' || file.type === 'image/webp') {
-    ctx.clearRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    return canvas.toDataURL('image/png');
-  }
-
+  if (!ctx) return sourceBlob;
+  if (preserveAlpha) ctx.clearRect(0, 0, w, h);
   ctx.drawImage(img, 0, 0, w, h);
-  return canvas.toDataURL('image/jpeg', 0.9);
+  return await encodeCanvasToBlob(canvas, outMime, quality);
+}
+
+/**
+ * Prepares a sharp, compressed-only-when-huge Blob for non-blocking multipart upload.
+ * Keeps jewellery details lossless/crisp without converting to bloated JSON base64 strings.
+ */
+export async function prepareDirectJewelryBlob(
+  file: File,
+  maxDim = 1280,
+  signal?: AbortSignal
+): Promise<Blob> {
+  return resizeBlobFast(file, maxDim, {
+    preserveAlpha: file.type === 'image/png' || file.type === 'image/webp',
+    mime: file.type === 'image/png' ? 'image/png' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
+    quality: 0.93,
+    signal,
+  });
+}
+
+export async function prepareDirectJewelryImage(file: File, maxDim = 960): Promise<string> {
+  const blob = await prepareDirectJewelryBlob(file, maxDim);
+  return blobToDataUrl(blob);
 }
 
 async function normalizeToUntouchedDataUrl(source: File | string, maxDim = 1024): Promise<string> {
@@ -430,16 +551,46 @@ async function buildRefinedCutout(
   return { cutoutDataUrl: trimmed, separated: true };
 }
 
+function computeFastFingerprint(text: string): string {
+  let h = 2166136261;
+  const step = Math.max(1, Math.floor(text.length / 256));
+  for (let i = 0; i < text.length; i += step) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `${text.length}:${h >>> 0}`;
+}
+
 /**
- * Neural subject segmentation via @imgly/background-removal with multi-CDN fallback.
+ * Fast neural subject segmentation via @imgly/background-removal:
+ * - Runs `isnet_quint8` first (2x smaller, ~2-3x faster ONNX inference)
+ * - Uses Web Worker (`proxyToWorker: true`) so UI stays 100% responsive
+ * - Probes a fast 512px input while matte refinement composites onto the untouched 1024px RGB!
  */
 async function segmentSubjectWithImgly(
   originalDataUrl: string,
-  onStage?: (stage: string) => void
+  onStage?: (stage: string) => void,
+  signal?: AbortSignal
 ): Promise<string> {
+  throwIfAborted(signal);
+  const cacheKey = computeFastFingerprint(originalDataUrl);
+  const cachedMask = rawMaskCache.get(cacheKey);
+  if (cachedMask) {
+    return cachedMask;
+  }
+
   const { removeBackground } = await import('@imgly/background-removal');
-  const res = await fetch(originalDataUrl);
-  const inputBlob = await res.blob();
+  throwIfAborted(signal);
+  const res = await fetch(originalDataUrl, { signal });
+  const rawBlob = await res.blob();
+  // Segment a crisp 512px probe blob so preprocessing & ONNX run dramatically faster;
+  // full 1024px untouched RGB jewellery details are preserved afterwards in buildRefinedCutout().
+  const probeBlob = await resizeBlobFast(rawBlob, 512, {
+    preserveAlpha: false,
+    mime: 'image/jpeg',
+    quality: 0.9,
+    signal,
+  });
 
   const cdnCandidates = cachedWorkingCdn
     ? [cachedWorkingCdn, ...IMGLY_CDN_PATHS.filter((p) => p !== cachedWorkingCdn)]
@@ -448,18 +599,24 @@ async function segmentSubjectWithImgly(
   let lastErr: unknown = null;
 
   for (const publicPath of cdnCandidates) {
-    const modelsToTry: Array<'isnet_fp16' | 'isnet_quint8'> = ['isnet_fp16', 'isnet_quint8'];
-    for (const model of modelsToTry) {
+    throwIfAborted(signal);
+    const attempts: Array<{ model: 'isnet_quint8' | 'isnet_fp16'; proxyToWorker: boolean }> = [
+      { model: 'isnet_quint8', proxyToWorker: true },
+      { model: 'isnet_quint8', proxyToWorker: false },
+      { model: 'isnet_fp16', proxyToWorker: false },
+    ];
+    for (const attempt of attempts) {
+      throwIfAborted(signal);
       try {
-        const blob = await removeBackground(inputBlob, {
+        const blob = await removeBackground(probeBlob, {
           publicPath,
-          model,
+          model: attempt.model,
           device: 'cpu',
-          proxyToWorker: false,
+          proxyToWorker: attempt.proxyToWorker,
           rescale: true,
           output: { format: 'image/png', quality: 1 },
           progress: (key: string, current: number, total: number) => {
-            if (!onStage) return;
+            if (!onStage || signal?.aborted) return;
             if (key.startsWith('fetch:') && total > 0) {
               const pct = Math.min(99, Math.round((current / total) * 100));
               onStage(`Loading AI cleaner model (${pct}%)...`);
@@ -468,9 +625,18 @@ async function segmentSubjectWithImgly(
             }
           },
         });
+        throwIfAborted(signal);
         cachedWorkingCdn = publicPath;
-        return await blobToDataUrl(blob);
+        aiWarmStatus = 'ready';
+        const maskUrl = await blobToDataUrl(blob);
+        if (rawMaskCache.size >= RAW_MASK_CACHE_LIMIT) {
+          const oldest = rawMaskCache.keys().next().value;
+          if (oldest) rawMaskCache.delete(oldest);
+        }
+        rawMaskCache.set(cacheKey, maskUrl);
+        return maskUrl;
       } catch (err) {
+        if ((err as Error)?.name === 'AbortError') throw err;
         lastErr = err;
       }
     }
@@ -743,31 +909,41 @@ export async function processNoisyJewelryImage(
     backdrop: StudioBackdrop;
     enhanceLuster: boolean;
     framing?: StudioFraming;
+    signal?: AbortSignal;
     onStage?: (stage: string) => void;
   }
 ): Promise<ProcessedJewelryImage> {
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  throwIfAborted(options.signal);
+
   options.onStage?.('Preserving untouched original & analyzing image...');
   const originalDataUrl = await normalizeToUntouchedDataUrl(source, 1024);
+  throwIfAborted(options.signal);
 
   let cutoutDataUrl = originalDataUrl;
   let separated = false;
 
   try {
     options.onStage?.('AI removing noisy background...');
-    const rawMaskUrl = await segmentSubjectWithImgly(originalDataUrl, options.onStage);
+    const rawMaskUrl = await segmentSubjectWithImgly(originalDataUrl, options.onStage, options.signal);
+    throwIfAborted(options.signal);
     options.onStage?.('Refining gold & stone edges...');
     const refined = await buildRefinedCutout(originalDataUrl, rawMaskUrl);
+    throwIfAborted(options.signal);
     if (refined.separated) {
       cutoutDataUrl = refined.cutoutDataUrl;
       separated = true;
     }
   } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
     console.warn('Primary AI segmentation failed, trying palette fallback:', err);
   }
 
   if (!separated) {
+    throwIfAborted(options.signal);
     options.onStage?.('Applying smart border background cleanup...');
     const fallback = await extractMultiPaletteCutout(originalDataUrl);
+    throwIfAborted(options.signal);
     cutoutDataUrl = fallback.cutoutDataUrl;
     separated = fallback.separated;
   }
@@ -780,11 +956,16 @@ export async function processNoisyJewelryImage(
     900,
     options.framing || 'standard'
   );
+  throwIfAborted(options.signal);
+
+  const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const durationMs = Math.max(1, Math.round(endedAt - startedAt));
 
   return {
     originalDataUrl,
     cutoutDataUrl,
     studioDataUrl,
     usedAiSegmentation: separated,
+    durationMs,
   };
 }

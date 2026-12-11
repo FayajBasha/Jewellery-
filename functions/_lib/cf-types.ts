@@ -41,6 +41,12 @@ export interface Env {
   ADMIN_PASSCODE?: string;
   ADMIN_SESSION_SECRET?: string;
   PUBLIC_SITE_URL?: string;
+  WHATSAPP_CLOUD_TOKEN?: string;
+  WHATSAPP_PHONE_NUMBER_ID?: string;
+  TWILIO_ACCOUNT_SID?: string;
+  TWILIO_AUTH_TOKEN?: string;
+  TWILIO_FROM_NUMBER?: string;
+  TWILIO_WHATSAPP_FROM?: string;
 }
 
 export interface CFContext<Params extends Record<string, string> = Record<string, string>> {
