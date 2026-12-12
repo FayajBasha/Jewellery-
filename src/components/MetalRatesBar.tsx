@@ -1,6 +1,7 @@
 import { MapPin, Sparkles, TrendingUp } from 'lucide-react';
 import { useState } from 'react';
 import type { MetalRate } from '../types/jewelry';
+import { useDragToScroll } from '../utils/dragScroll';
 import { formatINR } from '../utils/pricing';
 
 interface MetalRatesBarProps {
@@ -10,6 +11,7 @@ interface MetalRatesBarProps {
 
 export function MetalRatesBar({ rates, shopLocation = 'Tadipatri Main Bazar' }: MetalRatesBarProps) {
   const [perTenGrams, setPerTenGrams] = useState(false);
+  const ratesDrag = useDragToScroll<HTMLDivElement>();
 
   const latestUpdate = rates.reduce((latest, r) => {
     const t = new Date(r.updatedAt).getTime();
@@ -59,7 +61,11 @@ export function MetalRatesBar({ rates, shopLocation = 'Tadipatri Main Bazar' }: 
           </div>
         </div>
 
-        <div className="flex items-center justify-start gap-1.5 sm:gap-3.5 overflow-x-auto no-scrollbar py-0.5 w-full lg:w-auto min-w-0">
+        <div
+          ref={ratesDrag.scrollRef}
+          {...ratesDrag.dragHandlers}
+          className="flex items-center justify-start gap-1.5 sm:gap-3.5 overflow-x-auto no-scrollbar py-0.5 w-full lg:w-auto min-w-0 lg:cursor-grab active:lg:cursor-grabbing select-none"
+        >
           {rates.map((rate) => {
             const mult = perTenGrams ? 10 : 1;
             const unit = perTenGrams ? '10g' : '1g';

@@ -1,11 +1,13 @@
 import { motion } from 'framer-motion';
 import { Eye, Heart, ShieldCheck, Sparkles } from 'lucide-react';
-import type { JewelryItem } from '../types/jewelry';
+import type { JewelryItem, StoreSettings } from '../types/jewelry';
 import { METAL_PURITIES } from '../types/jewelry';
 import { formatWeight, getHallmarkShortLabel, hasMetalPurity } from '../utils/pricing';
+import { ProductCardShareBar } from './ProductCardShareBar';
 
 interface JewelryCardProps {
   item: JewelryItem;
+  settings?: Partial<StoreSettings>;
   isFavorite: boolean;
   onToggleFavorite: (item: JewelryItem) => void;
   onOpenDetail: (item: JewelryItem) => void;
@@ -14,6 +16,7 @@ interface JewelryCardProps {
 
 export function JewelryCard({
   item,
+  settings,
   isFavorite,
   onToggleFavorite,
   onOpenDetail,
@@ -103,6 +106,9 @@ export function JewelryCard({
           </span>
         </div>
       </div>
+
+      {/* Bottom-of-Image Direct Sharing Options (Friends & Owner WhatsApp) */}
+      <ProductCardShareBar item={item} settings={settings} />
 
       {/* Card Body */}
       <div className="p-2.5 sm:p-4 flex-1 flex flex-col justify-between gap-2 bg-gradient-to-b from-[#EAD5B8] to-[#EFE0C9]">

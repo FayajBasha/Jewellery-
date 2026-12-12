@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, setAdminToken } from '../services/api';
+import { useDragToScroll } from '../utils/dragScroll';
 import { AdminCustomersPanel } from './AdminCustomersPanel';
 import { RazaCrestLogo } from './RazaCrestLogo';
 import {
@@ -206,6 +207,7 @@ export function AdminPortal({
   const [authError, setAuthError] = useState('');
   const [activeTab, setActiveTab] = useState<AdminTab>('post');
   const [toast, setToast] = useState<string | null>(null);
+  const adminTabsDrag = useDragToScroll<HTMLDivElement>();
 
   // Security credential change form
   const [secCurrentPassword, setSecCurrentPassword] = useState('');
@@ -1732,7 +1734,11 @@ export function AdminPortal({
         </div>
 
         {/* Admin Tabs */}
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex gap-1.5 overflow-x-auto no-scrollbar pb-2.5">
+        <div
+          ref={adminTabsDrag.scrollRef}
+          {...adminTabsDrag.dragHandlers}
+          className="max-w-7xl mx-auto px-3 sm:px-6 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex gap-1.5 overflow-x-auto no-scrollbar pb-2.5 lg:cursor-grab active:lg:cursor-grabbing select-none"
+        >
           {(
             [
               { id: 'post', label: editingId ? 'Edit Item' : 'Post New Jewelry', icon: Plus },

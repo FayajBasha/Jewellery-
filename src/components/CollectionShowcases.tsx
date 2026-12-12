@@ -1,11 +1,14 @@
 import { motion } from 'framer-motion';
 import { ArrowRight, Crown, Flame, Heart, ShieldCheck, Sparkles } from 'lucide-react';
-import type { CollectionTag, JewelryItem } from '../types/jewelry';
+import type { CollectionTag, JewelryItem, StoreSettings } from '../types/jewelry';
 import { COLLECTION_TAGS } from '../types/jewelry';
+import { useDragToScroll } from '../utils/dragScroll';
 import { formatWeight, getHallmarkShortLabel, hasMetalPurity } from '../utils/pricing';
+import { ProductCardShareBar } from './ProductCardShareBar';
 
 interface CollectionShowcasesProps {
   items: JewelryItem[];
+  settings?: Partial<StoreSettings>;
   favoriteIds: number[];
   onToggleFavorite: (item: JewelryItem) => void;
   onOpenItem: (item: JewelryItem) => void;
@@ -14,11 +17,15 @@ interface CollectionShowcasesProps {
 
 export function CollectionShowcases({
   items,
+  settings,
   favoriteIds,
   onToggleFavorite,
   onOpenItem,
   onOpenCollectionPage,
 }: CollectionShowcasesProps) {
+  const bestScroll = useDragToScroll<HTMLDivElement>();
+  const newScroll = useDragToScroll<HTMLDivElement>();
+  const trendScroll = useDragToScroll<HTMLDivElement>();
   const getItemsForTag = (tag: CollectionTag) => {
     const matched = items.filter((i) => Array.isArray(i.collections) && i.collections.includes(tag));
     return matched.slice(0, 6);
@@ -70,7 +77,11 @@ export function CollectionShowcases({
               </button>
             </motion.div>
 
-            <div className="flex overflow-x-auto snap-x snap-mandatory lg:grid lg:grid-cols-4 gap-3.5 sm:gap-5 pb-2 no-scrollbar">
+            <div
+              ref={bestScroll.scrollRef}
+              {...bestScroll.dragHandlers}
+              className="flex overflow-x-auto snap-x snap-mandatory lg:grid lg:grid-cols-4 gap-3.5 sm:gap-5 pb-2 no-scrollbar md:cursor-grab active:md:cursor-grabbing lg:cursor-auto"
+            >
               {bestSellers.slice(0, 4).map((item, idx) => {
                 const isFav = favoriteIds.includes(item.id);
                 return (
@@ -114,6 +125,7 @@ export function CollectionShowcases({
                         <Heart className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isFav ? 'fill-current' : ''}`} />
                       </button>
                     </div>
+                    <ProductCardShareBar item={item} settings={settings} />
                     <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between gap-1.5">
                       <div>
                         <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-[#942134] font-bold truncate">
@@ -175,7 +187,11 @@ export function CollectionShowcases({
               </button>
             </motion.div>
 
-            <div className="flex overflow-x-auto snap-x snap-mandatory lg:grid lg:grid-cols-4 gap-3.5 sm:gap-5 pb-2 no-scrollbar">
+            <div
+              ref={newScroll.scrollRef}
+              {...newScroll.dragHandlers}
+              className="flex overflow-x-auto snap-x snap-mandatory lg:grid lg:grid-cols-4 gap-3.5 sm:gap-5 pb-2 no-scrollbar md:cursor-grab active:md:cursor-grabbing lg:cursor-auto"
+            >
               {newArrivals.slice(0, 4).map((item, idx) => {
                 const isFav = favoriteIds.includes(item.id);
                 return (
@@ -219,6 +235,7 @@ export function CollectionShowcases({
                         <Heart className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isFav ? 'fill-current' : ''}`} />
                       </button>
                     </div>
+                    <ProductCardShareBar item={item} settings={settings} />
                     <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between gap-1.5">
                       <div>
                         <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-[#942134] font-bold truncate">
@@ -280,7 +297,11 @@ export function CollectionShowcases({
               </button>
             </motion.div>
 
-            <div className="flex overflow-x-auto snap-x snap-mandatory lg:grid lg:grid-cols-4 gap-3.5 sm:gap-5 pb-2 no-scrollbar">
+            <div
+              ref={trendScroll.scrollRef}
+              {...trendScroll.dragHandlers}
+              className="flex overflow-x-auto snap-x snap-mandatory lg:grid lg:grid-cols-4 gap-3.5 sm:gap-5 pb-2 no-scrollbar md:cursor-grab active:md:cursor-grabbing lg:cursor-auto"
+            >
               {trending.slice(0, 4).map((item, idx) => {
                 const isFav = favoriteIds.includes(item.id);
                 return (
@@ -324,6 +345,7 @@ export function CollectionShowcases({
                         <Heart className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isFav ? 'fill-current' : ''}`} />
                       </button>
                     </div>
+                    <ProductCardShareBar item={item} settings={settings} />
                     <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between gap-1.5">
                       <div>
                         <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-[#942134] font-bold truncate">

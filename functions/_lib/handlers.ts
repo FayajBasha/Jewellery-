@@ -896,10 +896,25 @@ export async function handleShareItem(ctx: CFContext<{ id: string }>): Promise<R
     return Response.redirect(targetUrl, 302);
   }
 
-  const rawImage = item.coverImageUrl || "/images/kasu-haram.svg";
-  const imageUrl = rawImage.startsWith("http")
-    ? rawImage
-    : `${origin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`;
+  const rawImage = item.coverImageUrl || item.galleryImages?.[0] || "/images/kasu-haram.svg";
+  const isDataUri = /^data:image\//i.test(rawImage);
+  const imageUrl = isDataUri
+    ? `${origin}/api/item-image/${item.id}`
+    : rawImage.startsWith("http")
+      ? rawImage
+      : `${origin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`;
+  const dataMimeMatch = isDataUri ? rawImage.match(/^data:(image\/[a-zA-Z0-9+.-]+);/i) : null;
+  const inferredMime = dataMimeMatch
+    ? dataMimeMatch[1].toLowerCase()
+    : /\.png(\?|$)/i.test(imageUrl)
+      ? "image/png"
+      : /\.webp(\?|$)/i.test(imageUrl)
+        ? "image/webp"
+        : /\.avif(\?|$)/i.test(imageUrl)
+          ? "image/avif"
+          : /\.svg(\?|$)/i.test(imageUrl)
+            ? "image/svg+xml"
+            : "image/jpeg";
   const precision = normalizeWeightPrecision(settings.weightPrecision);
   const purityLabel = formatPurityForShare(item.metalPurity);
   const title = `${item.name} (${item.sku}) • ${settings.shopName}`;
@@ -923,8 +938,10 @@ export async function handleShareItem(ctx: CFContext<{ id: string }>): Promise<R
   <meta property="og:description" content="${escHtml(description)}" />
   <meta property="og:image" content="${escHtml(imageUrl)}" />
   <meta property="og:image:secure_url" content="${escHtml(imageUrl)}" />
+  <meta property="og:image:type" content="${escHtml(inferredMime)}" />
   <meta property="og:image:width" content="760" />
   <meta property="og:image:height" content="760" />
+  <meta property="og:image:alt" content="${escHtml(item.name)}" />
   <meta property="og:url" content="${escHtml(`${origin}/share/${item.id}`)}" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="${escHtml(title)}" />
@@ -932,9 +949,10 @@ export async function handleShareItem(ctx: CFContext<{ id: string }>): Promise<R
   <meta name="twitter:image" content="${escHtml(imageUrl)}" />
 </head>
 <body style="font-family:sans-serif;background:#EAD5B8;color:#521621;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
-  <div>
-    <h1 style="margin:0 0 8px;">${escHtml(item.name)}</h1>
-    <p style="margin:0 0 16px;">${escHtml(description)}</p>
+  <div style="max-width:440px;background:#F5E8D5;border:1px solid #C89B42;border-radius:20px;padding:20px;box-shadow:0 12px 32px rgba(82,22,33,0.12);">
+    <img src="${escHtml(imageUrl)}" alt="${escHtml(item.name)}" style="width:100%;max-width:320px;aspect-ratio:1/1;object-fit:cover;border-radius:14px;border:1px solid #C89B42;margin:0 auto 14px;display:block;" />
+    <h1 style="margin:0 0 8px;font-size:22px;">${escHtml(item.name)}</h1>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.5;">${escHtml(description)}</p>
     <a href="${escHtml(targetUrl)}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#8E1F32;color:#F2E2C9;text-decoration:none;font-weight:700;">View Ornament Details →</a>
   </div>
 </body>
@@ -947,6 +965,40 @@ export async function handleShareItem(ctx: CFContext<{ id: string }>): Promise<R
       "Cache-Control": "public, max-age=120",
     },
   });
+}
+
+export async function handleItemCoverImage(ctx: CFContext<{ id: string }>): Promise<Response> {
+  const { request: req, env, params } = ctx;
+  const id = Number(params.id);
+  const url = new URL(req.url);
+  if (!Number.isFinite(id) || id <= 0) return new Response("Not found", { status: 404 });
+
+  const items = await readItems(env);
+  const item = items.find((i) => i.id === id);
+  if (!item) return new Response("Not found", { status: 404 });
+
+  const rawImage = item.coverImageUrl || item.galleryImages?.[0] || "/images/kasu-haram.svg";
+  if (/^data:image\//i.test(rawImage)) {
+    const match = rawImage.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/i);
+    if (!match) return new Response("Invalid image data", { status: 400 });
+    const contentType = match[1];
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Response(bytes, {
+      headers: {
+        "Content-Type": contentType,
+        "Cache-Control": "public, max-age=86400",
+      },
+    });
+  }
+
+  const target = rawImage.startsWith("http")
+    ? rawImage
+    : `${url.protocol}//${url.host}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`;
+  return Response.redirect(target, 302);
 }
 
 

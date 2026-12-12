@@ -25,9 +25,8 @@ import {
   getHallmarkShortLabel,
   getPurityLabel,
   hasMetalPurity,
-  resolveShareOrigin,
-  roundWeight,
 } from '../utils/pricing';
+import { getComputedNetWeight, getShareChannelUrls } from '../utils/share';
 
 interface ItemDetailModalProps {
   item: JewelryItem | null;
@@ -64,54 +63,19 @@ export function ItemDetailModal({
   const images = item.galleryImages.length > 0 ? item.galleryImages : [item.coverImageUrl];
   const activeImg = images[selectedImageIdx] || item.coverImageUrl;
 
-  const computedNetWeight =
-    item.netWeight >= 0
-      ? roundWeight(item.netWeight)
-      : roundWeight(Math.max(0, (item.grossWeight || 0) - (item.stoneWeight || 0)));
+  const computedNetWeight = getComputedNetWeight(item);
 
   const showPurity = hasMetalPurity(item.metalPurity);
-  const shareOrigin = resolveShareOrigin(settings.websiteUrl);
-  const itemShareLink = `${shareOrigin}/share/${item.id}`;
+  const {
+    shareLink: itemShareLink,
+    shortSummary: shortShareSummary,
+    whatsappOwnerUrl: whatsappEnquiryUrl,
+    whatsappFriendUrl: whatsappFriendShareUrl,
+    telegramShareUrl,
+    emailShareUrl,
+    smsShareUrl,
+  } = getShareChannelUrls(item, settings);
   const isLocalOnlyLink = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(itemShareLink);
-
-  // Clean Myntra/Amazon-style WhatsApp link preview message sent directly to the Owner / Admin WhatsApp number
-  const adminEnquiryMessage =
-    `${itemShareLink}\n\n` +
-    `Namaste ${settings.shopName}!\n` +
-    `WhatsApp Enquiry for this ornament:\n` +
-    `• ${item.name} (${item.sku})\n` +
-    `• Category: ${item.category}\n` +
-    (showPurity
-      ? `• Purity: ${getPurityLabel(item.metalPurity)} (${getHallmarkShortLabel(item.metalPurity)})\n`
-      : '') +
-    `• Net Wt: ${formatWeight(computedNetWeight)} | Gross Wt: ${formatWeight(
-      item.grossWeight
-    )} | Stone Wt: ${formatWeight(item.stoneWeight)}\n\n` +
-    `Please share availability & showroom visit timings for Tadipatri Main Bazar.`;
-
-  const whatsappEnquiryUrl = `https://wa.me/${settings.whatsapp.replace(
-    /\D/g,
-    ''
-  )}?text=${encodeURIComponent(adminEnquiryMessage)}`;
-
-  // Friend/Relative share text with the direct Myntra-style clickable blue URL link
-  const friendShareMessage =
-    `${itemShareLink}\n\n` +
-    `Check out "${item.name}" at ${settings.shopName}, Tadipatri Main Bazar!\n` +
-    `${showPurity ? `${getHallmarkShortLabel(item.metalPurity)} • ` : ''}Net Wt: ${formatWeight(
-      computedNetWeight
-    )} (${item.category})`;
-
-  const whatsappFriendShareUrl = `https://wa.me/?text=${encodeURIComponent(friendShareMessage)}`;
-  const telegramShareUrl = `https://t.me/share/url?url=${encodeURIComponent(
-    itemShareLink
-  )}&text=${encodeURIComponent(
-    `${item.name} — ${settings.shopName} (${showPurity ? `${getHallmarkShortLabel(item.metalPurity)}, ` : ''}Net Wt: ${formatWeight(computedNetWeight)})`
-  )}`;
-  const emailShareUrl = `mailto:?subject=${encodeURIComponent(
-    `${item.name} (${item.sku}) • ${settings.shopName}`
-  )}&body=${encodeURIComponent(friendShareMessage)}`;
-  const smsShareUrl = `sms:?&body=${encodeURIComponent(friendShareMessage)}`;
 
   const handleCopyLink = async () => {
     try {
@@ -128,11 +92,7 @@ export function ItemDetailModal({
       try {
         await navigator.share({
           title: `${item.name} — ${settings.shopName}`,
-          text:
-            `Check out "${item.name}" at ${settings.shopName} (` +
-            `${showPurity ? `${getHallmarkShortLabel(item.metalPurity)}, ` : ''}Net Wt: ${formatWeight(
-              computedNetWeight
-            )})\n\n`,
+          text: `${shortShareSummary}\n\n`,
           url: itemShareLink,
         });
         return;

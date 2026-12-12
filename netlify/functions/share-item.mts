@@ -67,8 +67,8 @@ export default async (req: Request, context: Context) => {
     return Response.redirect(targetUrl, 302);
   }
 
-  const rawImage = item.coverImageUrl || "/images/kasu-haram.svg";
-  const imageUrl = rawImage.startsWith("http")
+  const rawImage = item.coverImageUrl || item.galleryImages?.[0] || "/images/kasu-haram.svg";
+  const imageUrl = rawImage.startsWith("http") || rawImage.startsWith("data:image/")
     ? rawImage
     : `${origin}${rawImage.startsWith("/") ? "" : "/"}${rawImage}`;
 
@@ -80,6 +80,16 @@ export default async (req: Request, context: Context) => {
   )}g | Gross Wt: ${item.grossWeight.toFixed(precision)}g | Stone Wt: ${(item.stoneWeight || 0).toFixed(
     precision
   )}g • ${item.category} — Inspect at ${settings.shopName}, Tadipatri Main Bazar.`;
+
+  const inferredMime = /\.png(\?|$)/i.test(imageUrl)
+    ? "image/png"
+    : /\.webp(\?|$)/i.test(imageUrl)
+      ? "image/webp"
+      : /\.avif(\?|$)/i.test(imageUrl)
+        ? "image/avif"
+        : /\.svg(\?|$)/i.test(imageUrl)
+          ? "image/svg+xml"
+          : "image/jpeg";
 
   const html = `<!doctype html>
 <html lang="en">
@@ -95,7 +105,7 @@ export default async (req: Request, context: Context) => {
   <meta property="og:description" content="${escHtml(description)}" />
   <meta property="og:image" content="${escHtml(imageUrl)}" />
   <meta property="og:image:secure_url" content="${escHtml(imageUrl)}" />
-  <meta property="og:image:type" content="${imageUrl.endsWith(".png") ? "image/png" : imageUrl.endsWith(".svg") ? "image/svg+xml" : "image/jpeg"}" />
+  <meta property="og:image:type" content="${escHtml(inferredMime)}" />
   <meta property="og:image:width" content="760" />
   <meta property="og:image:height" content="760" />
   <meta property="og:image:alt" content="${escHtml(item.name)}" />
@@ -106,9 +116,10 @@ export default async (req: Request, context: Context) => {
   <meta name="twitter:image" content="${escHtml(imageUrl)}" />
 </head>
 <body style="font-family:sans-serif;background:#EAD5B8;color:#521621;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
-  <div>
-    <h1 style="margin:0 0 8px;">${escHtml(item.name)}</h1>
-    <p style="margin:0 0 16px;">${escHtml(description)}</p>
+  <div style="max-width:440px;background:#F5E8D5;border:1px solid #C89B42;border-radius:20px;padding:20px;box-shadow:0 12px 32px rgba(82,22,33,0.12);">
+    <img src="${escHtml(imageUrl)}" alt="${escHtml(item.name)}" style="width:100%;max-width:320px;aspect-ratio:1/1;object-fit:cover;border-radius:14px;border:1px solid #C89B42;margin:0 auto 14px;display:block;" />
+    <h1 style="margin:0 0 8px;font-size:22px;">${escHtml(item.name)}</h1>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.5;">${escHtml(description)}</p>
     <a href="${escHtml(targetUrl)}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#8E1F32;color:#F2E2C9;text-decoration:none;font-weight:700;">View Ornament Details →</a>
   </div>
 </body>

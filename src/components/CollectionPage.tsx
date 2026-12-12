@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Crown,
   Flame,
   SlidersHorizontal,
@@ -22,7 +24,9 @@ import {
   type MetalGroup,
   type MetalPurity,
   type OccasionType,
+  type StoreSettings,
 } from '../types/jewelry';
+import { useDragToScroll } from '../utils/dragScroll';
 import { itemMatchesSearch } from '../utils/search';
 import type { CatalogViewConfig } from './Header';
 import { JewelryCard } from './JewelryCard';
@@ -34,6 +38,7 @@ interface CollectionPageProps {
   searchQuery?: string;
   items: JewelryItem[];
   categories?: DynamicCategory[];
+  settings?: Partial<StoreSettings>;
   favoriteIds: number[];
   onToggleFavorite: (item: JewelryItem) => void;
   onOpenItem: (item: JewelryItem) => void;
@@ -57,6 +62,7 @@ export function CollectionPage({
   searchQuery = '',
   items,
   categories = DEFAULT_CATEGORIES,
+  settings,
   favoriteIds,
   onToggleFavorite,
   onOpenItem,
@@ -79,6 +85,7 @@ export function CollectionPage({
   const [maxWeight, setMaxWeight] = useState<string>('');
   const [sortBy, setSortBy] = useState<'featured' | 'weight_asc' | 'weight_desc'>('featured');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const categoryStripDrag = useDragToScroll<HTMLDivElement>();
 
   // Sync incoming navigation config cleanly
   useEffect(() => {
@@ -314,43 +321,69 @@ export function CollectionPage({
           </motion.div>
 
           {/* Direct Category Switcher Strip — All Gold, Silver & Coins categories right on top */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            <button
-              type="button"
-              onClick={() => {
-                setCategoryFilter('All');
-                setCategoryIdFilter(undefined);
-              }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition ${
-                categoryFilter === 'All'
-                  ? 'bg-[#942134] text-[#F2E2C9] shadow-xs'
-                  : 'bg-[#EAD5B8] border border-[#C99D46]/45 text-[#731624] hover:bg-[#F2C7CE]'
-              }`}
+          <div className="relative flex items-center gap-1.5 min-w-0">
+            {categoryStripDrag.canScrollLeft && (
+              <button
+                type="button"
+                onClick={() => categoryStripDrag.scrollByAmount(-240)}
+                aria-label="Scroll categories left"
+                className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#EAD5B8] border border-[#C99D46]/70 text-[#731624] hover:bg-[#942134] hover:text-[#F5E8D5] shadow-xs shrink-0 transition cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            )}
+            <div
+              ref={categoryStripDrag.scrollRef}
+              {...categoryStripDrag.dragHandlers}
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 flex-1 min-w-0 lg:cursor-grab active:lg:cursor-grabbing select-none"
             >
-              All Items
-            </button>
-            {availableCategories.map((catObj) => {
-              const isActive = categoryIdFilter
-                ? categoryIdFilter === catObj.id
-                : categoryFilter === catObj.category;
-              return (
-                <button
-                  key={catObj.id}
-                  type="button"
-                  onClick={() => {
-                    setCategoryFilter(catObj.category);
-                    setCategoryIdFilter(catObj.id);
-                  }}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition ${
-                    isActive
-                      ? 'bg-[#942134] text-[#F2E2C9] shadow-xs'
-                      : 'bg-[#EAD5B8] border border-[#C99D46]/45 text-[#731624] hover:bg-[#F2C7CE]'
-                  }`}
-                >
-                  {catObj.label}
-                </button>
-              );
-            })}
+              <button
+                type="button"
+                onClick={() => {
+                  setCategoryFilter('All');
+                  setCategoryIdFilter(undefined);
+                }}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 transition ${
+                  categoryFilter === 'All'
+                    ? 'bg-[#942134] text-[#F2E2C9] shadow-xs'
+                    : 'bg-[#EAD5B8] border border-[#C99D46]/45 text-[#731624] hover:bg-[#F2C7CE]'
+                }`}
+              >
+                All Items
+              </button>
+              {availableCategories.map((catObj) => {
+                const isActive = categoryIdFilter
+                  ? categoryIdFilter === catObj.id
+                  : categoryFilter === catObj.category;
+                return (
+                  <button
+                    key={catObj.id}
+                    type="button"
+                    onClick={() => {
+                      setCategoryFilter(catObj.category);
+                      setCategoryIdFilter(catObj.id);
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 transition ${
+                      isActive
+                        ? 'bg-[#942134] text-[#F2E2C9] shadow-xs'
+                        : 'bg-[#EAD5B8] border border-[#C99D46]/45 text-[#731624] hover:bg-[#F2C7CE]'
+                    }`}
+                  >
+                    {catObj.label}
+                  </button>
+                );
+              })}
+            </div>
+            {categoryStripDrag.canScrollRight && (
+              <button
+                type="button"
+                onClick={() => categoryStripDrag.scrollByAmount(240)}
+                aria-label="Scroll categories right"
+                className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#EAD5B8] border border-[#C99D46]/70 text-[#731624] hover:bg-[#942134] hover:text-[#F5E8D5] shadow-xs shrink-0 transition cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -598,6 +631,7 @@ export function CollectionPage({
               <JewelryCard
                 key={item.id}
                 item={item}
+                settings={settings}
                 isFavorite={favoriteIds.includes(item.id)}
                 onToggleFavorite={onToggleFavorite}
                 onOpenDetail={onOpenItem}

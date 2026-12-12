@@ -290,14 +290,19 @@ export function ShowroomSection({ settings }: ShowroomSectionProps) {
             </div>
 
             {(settings.footerCreditText || settings.footerPhone || settings.phone) && (
-              <div className="pt-3 border-t border-[#EBC97D]/20 flex flex-col min-[420px]:flex-row items-center justify-between gap-2 text-[11px] text-[#EAD5B8]/90">
-                <div className="font-semibold text-[#EBC97D] text-center min-[420px]:text-left">
-                  {settings.footerCreditText || 'Designed & Developed by Fayaj'}
+              <div className="pt-4 border-t border-[#EBC97D]/25 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-gradient-to-r from-[#5A0E1C] via-[#7A1828] to-[#5A0E1C] border border-[#EBC97D]/70 shadow-[0_4px_18px_rgba(235,201,125,0.22)] text-center">
+                  <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-gradient-to-br from-[#C89B42] to-[#F9E3A7] text-[#521621] shrink-0 shadow-xs">
+                    <Sparkles className="w-3 h-3" />
+                  </span>
+                  <span className="gold-shimmer-text font-display text-[12px] sm:text-[13px] font-bold tracking-wide">
+                    {settings.footerCreditText || 'Designed & Developed by Fayaj'}
+                  </span>
                 </div>
                 {(settings.footerPhone || settings.phone) && (
                   <a
                     href={`tel:${(settings.footerPhone || settings.phone).replace(/\s+/g, '')}`}
-                    className="inline-flex items-center gap-1.5 font-mono-num font-semibold text-[#F5E8D5] hover:text-[#EBC97D] transition"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#661221]/80 border border-[#EBC97D]/35 font-mono-num text-[11px] font-semibold text-[#F5E8D5] hover:text-[#EBC97D] hover:border-[#EBC97D]/70 transition"
                   >
                     <Phone className="w-3.5 h-3.5 text-[#EBC97D]" />
                     <span>Contact: {settings.footerPhone || settings.phone}</span>

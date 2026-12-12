@@ -968,6 +968,7 @@ export function App() {
             searchQuery={searchQuery}
             items={items}
             categories={categories}
+            settings={settings}
             favoriteIds={favoriteIds}
             onToggleFavorite={toggleFavorite}
             onOpenItem={setSelectedItem}
@@ -1306,6 +1307,7 @@ export function App() {
           ) : (
             <CollectionShowcases
               items={items}
+              settings={settings}
               favoriteIds={favoriteIds}
               onToggleFavorite={toggleFavorite}
               onOpenItem={setSelectedItem}
