@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowDown,
   Check,
   CheckCircle2,
@@ -19,6 +21,7 @@ import {
   Search,
   Send,
   Sparkles,
+  Trash2,
   UserCheck,
   Users,
   X,
@@ -151,8 +154,11 @@ interface CustomerListCardProps {
   isDetailActive: boolean;
   isChecked: boolean;
   isSelectionMode: boolean;
+  isArchivedView: boolean;
+  restoringSingle: boolean;
   onCardClick: (customer: RegisteredCustomer) => void;
   onLongPressEnter: (customer: RegisteredCustomer) => void;
+  onQuickRestore?: (customer: RegisteredCustomer) => void;
 }
 
 const LONG_PRESS_MS = 440;
@@ -163,8 +169,11 @@ const CustomerListCard = memo(function CustomerListCard({
   isDetailActive,
   isChecked,
   isSelectionMode,
+  isArchivedView,
+  restoringSingle,
   onCardClick,
   onLongPressEnter,
+  onQuickRestore,
 }: CustomerListCardProps) {
   const timerRef = useRef<number | null>(null);
   const startPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -334,10 +343,32 @@ const CustomerListCard = memo(function CustomerListCard({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] opacity-75">
-          <span>Joined {new Date(customer.createdAt).toLocaleDateString('en-IN')}</span>
-          {!isSelectionMode && (
-            <span className="font-semibold">Tap to view • Hold to select</span>
-          )}
+          <span>
+            Joined {new Date(customer.createdAt).toLocaleDateString('en-IN')}
+            {isArchivedView && customer.archivedAt
+              ? ` • Archived ${new Date(customer.archivedAt).toLocaleDateString('en-IN')}`
+              : ''}
+          </span>
+          <div className="flex items-center gap-2">
+            {isArchivedView && !isSelectionMode && onQuickRestore && (
+              <button
+                type="button"
+                disabled={restoringSingle}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQuickRestore(customer);
+                }}
+                className="px-2.5 py-0.5 rounded-full bg-emerald-800 hover:bg-emerald-900 text-[#F5E8D5] text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+              >
+                <ArchiveRestore className="w-3 h-3" />
+                Restore
+              </button>
+            )}
+            {!isSelectionMode && (
+              <span className="font-semibold">Tap to view • Hold to select</span>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -353,14 +384,18 @@ export function AdminCustomersPanel({
 }: AdminCustomersPanelProps) {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [customerView, setCustomerView] = useState<'active' | 'archived'>('active');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
+  const [activeCount, setActiveCount] = useState(0);
+  const [archivedCount, setArchivedCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [customers, setCustomers] = useState<RegisteredCustomer[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Detail section ref for smooth mobile jump when inspecting a tapped customer
   const detailPanelRef = useRef<HTMLDivElement | null>(null);
@@ -374,6 +409,8 @@ export function AdminCustomersPanel({
   const [bulkSelection, setBulkSelection] = useState<Record<string, RegisteredCustomer>>({});
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectingAllEligible, setSelectingAllEligible] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const [archivingBusy, setArchivingBusy] = useState(false);
 
   // Provider capabilities
   const [capabilities, setCapabilities] = useState<ReminderCapabilities | null>(
@@ -444,40 +481,75 @@ export function AdminCustomersPanel({
     }
   }, [settings.reminderTemplate]);
 
-  const loadCustomerFavorites = useCallback(async (customer: RegisteredCustomer | null) => {
-    if (!customer) {
-      setSelectedFavIds([]);
-      return;
-    }
-    if (Array.isArray(customer.favoriteIds)) {
-      favoritesCache.set(customer.id, customer.favoriteIds);
-      setSelectedFavIds(customer.favoriteIds);
-      return;
-    }
-    const cached = favoritesCache.get(customer.id);
-    if (cached) {
-      setSelectedFavIds(cached);
-      return;
-    }
-    setLoadingSelectedFavs(true);
-    try {
-      const ids = await api.getUserFavorites(customer.id);
-      favoritesCache.set(customer.id, ids);
-      setSelectedFavIds(ids);
-    } catch {
-      setSelectedFavIds([]);
-    } finally {
-      setLoadingSelectedFavs(false);
-    }
-  }, []);
+  const itemById = useMemo(() => new Map(items.map((it) => [it.id, it])), [items]);
+
+  const filterActiveUniqueIds = useCallback(
+    (ids: number[]) => {
+      const seen = new Set<number>();
+      const out: number[] = [];
+      for (const rawId of ids) {
+        const id = Number(rawId);
+        if (!Number.isFinite(id) || id <= 0 || seen.has(id)) continue;
+        if (itemById.size > 0 && !itemById.has(id)) continue;
+        seen.add(id);
+        out.push(id);
+      }
+      return out;
+    },
+    [itemById]
+  );
+
+  const loadCustomerFavorites = useCallback(
+    async (customer: RegisteredCustomer | null) => {
+      if (!customer) {
+        setSelectedFavIds([]);
+        return;
+      }
+      const applyResolved = (rawIds: number[]) => {
+        const cleanIds = filterActiveUniqueIds(rawIds);
+        favoritesCache.set(customer.id, cleanIds);
+        setSelectedFavIds(cleanIds);
+        if (customer.favoriteCount !== cleanIds.length) {
+          setCustomers((prev) =>
+            prev.map((c) => (c.id === customer.id ? { ...c, favoriteCount: cleanIds.length } : c))
+          );
+          setSelectedCustomer((prev) =>
+            prev && prev.id === customer.id ? { ...prev, favoriteCount: cleanIds.length } : prev
+          );
+        }
+      };
+
+      if (Array.isArray(customer.favoriteIds)) {
+        applyResolved(customer.favoriteIds);
+        return;
+      }
+      const cached = favoritesCache.get(customer.id);
+      if (cached) {
+        applyResolved(cached);
+        return;
+      }
+      setLoadingSelectedFavs(true);
+      try {
+        const ids = await api.getUserFavorites(customer.id);
+        applyResolved(ids);
+      } catch {
+        setSelectedFavIds([]);
+      } finally {
+        setLoadingSelectedFavs(false);
+      }
+    },
+    [filterActiveUniqueIds]
+  );
 
   const loadCustomers = useCallback(
     async (forceFresh = false) => {
-      const cacheKey = `${debouncedSearch}|${page}|15`;
+      const cacheKey = `${customerView}|${debouncedSearch}|${page}|15`;
       const cached = !forceFresh ? directoryCache.get(cacheKey) : undefined;
       if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
         setCustomers(cached.data.customers);
         setTotal(cached.data.total);
+        if (typeof cached.data.activeCount === 'number') setActiveCount(cached.data.activeCount);
+        if (typeof cached.data.archivedCount === 'number') setArchivedCount(cached.data.archivedCount);
         setTotalPages(cached.data.totalPages);
         setLoading(false);
         setSelectedCustomer((prev) => {
@@ -504,6 +576,7 @@ export function AdminCustomersPanel({
         const [dir, caps] = await Promise.all([
           api.getCustomers({
             q: debouncedSearch,
+            view: customerView,
             page,
             pageSize: 15,
             signal: ctrl.signal,
@@ -516,6 +589,8 @@ export function AdminCustomersPanel({
         directoryCache.set(cacheKey, { data: dir, ts: Date.now() });
         setCustomers(dir.customers);
         setTotal(dir.total);
+        if (typeof dir.activeCount === 'number') setActiveCount(dir.activeCount);
+        if (typeof dir.archivedCount === 'number') setArchivedCount(dir.archivedCount);
         setTotalPages(dir.totalPages);
         if (caps) {
           capsCache = { data: caps, ts: Date.now() };
@@ -537,7 +612,7 @@ export function AdminCustomersPanel({
         }
       }
     },
-    [debouncedSearch, page, customers.length, loadCustomerFavorites]
+    [customerView, debouncedSearch, page, customers.length, loadCustomerFavorites]
   );
 
   useEffect(() => {
@@ -643,8 +718,57 @@ export function AdminCustomersPanel({
   const handleClearBulkSelection = useCallback(() => {
     setBulkSelection({});
     setSelectionMode(false);
+    setArchiveConfirmOpen(false);
     setBatchRows([]);
     setConfirmReady(false);
+  }, []);
+
+  const handleSwitchCustomerView = useCallback(
+    (nextView: 'active' | 'archived') => {
+      if (nextView === customerView) return;
+      setCustomerView(nextView);
+      setPage(1);
+      handleClearBulkSelection();
+    },
+    [customerView, handleClearBulkSelection]
+  );
+
+  const handleArchiveOrRestore = useCallback(
+    async (action: 'archive' | 'restore', targetIds: string[]) => {
+      if (targetIds.length === 0) return;
+      setArchivingBusy(true);
+      try {
+        const res = await api.updateCustomerArchiveStatus(action, targetIds);
+        directoryCache.clear();
+        setActiveCount(res.activeCount);
+        setArchivedCount(res.archivedCount);
+        setArchiveConfirmOpen(false);
+        handleClearBulkSelection();
+        await loadCustomers(true);
+        onToast(
+          action === 'archive'
+            ? `Removed ${res.updatedCount} customer(s) from Registered Customers (data & favourites preserved in Archived).`
+            : `Restored ${res.updatedCount} customer(s) to Registered Customers.`
+        );
+      } catch (err: any) {
+        onToast(err?.message || `Failed to ${action} customer(s).`);
+      } finally {
+        setArchivingBusy(false);
+      }
+    },
+    [handleClearBulkSelection, loadCustomers, onToast]
+  );
+
+  // Allow wheel / touchpad scrolling inside the customer list to seamlessly hand off to the parent page at top/bottom
+  const handleCustomerListWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    const el = e.currentTarget;
+    if (el.scrollHeight <= el.clientHeight + 1) return;
+    const atTop = el.scrollTop <= 1;
+    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    if ((e.deltaY < 0 && atTop) || (e.deltaY > 0 && atBottom)) {
+      window.scrollBy({ top: e.deltaY, left: 0, behavior: 'auto' });
+    }
   }, []);
 
   // Support Esc key to exit Gmail selection mode quickly on desktop/laptop
@@ -711,13 +835,20 @@ export function AdminCustomersPanel({
     return { eligible, skipped };
   }, [targetCustomers]);
 
-  const selectedFavorites = useMemo(
-    () =>
-      selectedFavIds
-        .map((id) => items.find((it) => it.id === id))
-        .filter((it): it is JewelryItem => Boolean(it)),
-    [selectedFavIds, items]
-  );
+  const selectedFavorites = useMemo(() => {
+    const seen = new Set<number>();
+    const out: JewelryItem[] = [];
+    for (const rawId of selectedFavIds) {
+      const id = Number(rawId);
+      if (seen.has(id)) continue;
+      const match = itemById.get(id);
+      if (match) {
+        seen.add(id);
+        out.push(match);
+      }
+    }
+    return out;
+  }, [selectedFavIds, itemById]);
 
   const previewTarget = useMemo(() => {
     if (!isBulkMode) return selectedCustomer;
@@ -759,13 +890,20 @@ export function AdminCustomersPanel({
     };
   }, [previewTarget, isBulkMode, selectedCustomer?.id, selectedFavIds]);
 
-  const previewTargetItems = useMemo(
-    () =>
-      previewTargetFavIds
-        .map((id) => items.find((it) => it.id === id))
-        .filter((it): it is JewelryItem => Boolean(it)),
-    [previewTargetFavIds, items]
-  );
+  const previewTargetItems = useMemo(() => {
+    const seen = new Set<number>();
+    const out: JewelryItem[] = [];
+    for (const rawId of previewTargetFavIds) {
+      const id = Number(rawId);
+      if (seen.has(id)) continue;
+      const match = itemById.get(id);
+      if (match) {
+        seen.add(id);
+        out.push(match);
+      }
+    }
+    return out;
+  }, [previewTargetFavIds, itemById]);
 
   const computedPreviewMessage = useMemo(() => {
     if (!previewTarget) return '';
@@ -1067,29 +1205,60 @@ export function AdminCustomersPanel({
       {/* Main Split Workspace: Scrollable Directory (Left) + Selected/Bulk Messaging Studio (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Fast Cached & Scrollable Registered Customers */}
-        <div className="lg:col-span-6 bg-[#F5E8D5] rounded-3xl p-4 sm:p-5 border-2 border-[#C89B42]/70 shadow-md space-y-3.5 min-w-0">
-          {/* Pinned Header Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="lg:col-span-6 bg-[#F5E8D5] rounded-3xl p-4 sm:p-5 border-2 border-[#C89B42]/70 shadow-md space-y-3 min-w-0">
+          {/* Fixed Top Header, View Switcher, Search & Selection Controls */}
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="font-display text-xl sm:text-2xl font-bold text-[#831B2C] flex items-center gap-2">
                 <Users className="w-5 h-5 text-[#942134]" />
-                Registered Customers ({total})
+                {customerView === 'archived'
+                  ? `Archived Customers (${total})`
+                  : `Registered Customers (${total})`}
               </h3>
               <p className="text-[11px] text-[#6E3A37]">
                 {selectionMode
                   ? 'Selection Mode active — tap customers to select or deselect.'
-                  : 'Tap a customer to view details & favourites. Press & hold any card to select multiple.'}
+                  : customerView === 'archived'
+                    ? 'Archived customer records & favourites are preserved. Tap Restore anytime.'
+                    : 'Tap a customer to view details & favourites. Press & hold any card to select multiple.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void loadCustomers(true)}
-              disabled={loading || refreshing}
-              className="px-3 py-1.5 rounded-full bg-[#EAD5B8] hover:bg-[#942134] hover:text-[#F5E8D5] text-[#831B2C] border border-[#C89B42]/60 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading || refreshing ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex rounded-full bg-[#EAD5B8] p-0.5 border border-[#C89B42]/60 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchCustomerView('active')}
+                  className={`px-2.5 py-1 rounded-full transition cursor-pointer ${
+                    customerView === 'active'
+                      ? 'bg-[#942134] text-[#F5E8D5] shadow-xs'
+                      : 'text-[#831B2C] hover:bg-[#EFE0C6]'
+                  }`}
+                >
+                  Active{activeCount > 0 ? ` (${activeCount})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchCustomerView('archived')}
+                  className={`px-2.5 py-1 rounded-full inline-flex items-center gap-1 transition cursor-pointer ${
+                    customerView === 'archived'
+                      ? 'bg-[#831B2C] text-[#EBC97D] shadow-xs'
+                      : 'text-[#6E3A37] hover:bg-[#EFE0C6]'
+                  }`}
+                >
+                  <Archive className="w-3 h-3" />
+                  Archived{archivedCount > 0 ? ` (${archivedCount})` : ''}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadCustomers(true)}
+                disabled={loading || refreshing}
+                className="px-3 py-1.5 rounded-full bg-[#EAD5B8] hover:bg-[#942134] hover:text-[#F5E8D5] text-[#831B2C] border border-[#C89B42]/60 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading || refreshing ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
           </div>
 
           <div className="relative">
@@ -1105,7 +1274,7 @@ export function AdminCustomersPanel({
 
           {/* Gmail-Style Selection Mode Toolbar / Quick Bulk Entry */}
           {selectionMode ? (
-            <div className="sticky top-[74px] sm:top-[76px] z-20 p-3 rounded-2xl bg-[#831B2C] text-[#F5E8D5] border-2 border-[#C89B42] shadow-lg space-y-2.5">
+            <div className="p-3 rounded-2xl bg-[#831B2C] text-[#F5E8D5] border-2 border-[#C89B42] shadow-md space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <button
@@ -1130,22 +1299,54 @@ export function AdminCustomersPanel({
                   >
                     Select Page ({customers.length})
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleSelectAllEligible}
-                    disabled={selectingAllEligible}
-                    className="px-2.5 py-1 rounded-full bg-[#C89B42] text-[#521621] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-60"
-                  >
-                    {selectingAllEligible && <Loader2 className="w-3 h-3 animate-spin" />}
-                    Select All
-                  </button>
+                  {customerView === 'active' && (
+                    <button
+                      type="button"
+                      onClick={handleSelectAllEligible}
+                      disabled={selectingAllEligible}
+                      className="px-2.5 py-1 rounded-full bg-[#C89B42] text-[#521621] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-60"
+                    >
+                      {selectingAllEligible && <Loader2 className="w-3 h-3 animate-spin" />}
+                      Select All
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleClearBulkSelection}
-                    className="px-2.5 py-1 rounded-full bg-[#F5E8D5]/15 hover:bg-red-700 font-bold cursor-pointer transition"
+                    className="px-2.5 py-1 rounded-full bg-[#F5E8D5]/15 hover:bg-[#F5E8D5]/25 font-bold cursor-pointer transition"
                   >
                     Deselect All
                   </button>
+                  {customerView === 'active' ? (
+                    <button
+                      type="button"
+                      onClick={() => setArchiveConfirmOpen(true)}
+                      disabled={bulkList.length === 0 || archivingBusy}
+                      className="px-2.5 py-1 rounded-full bg-red-700 hover:bg-red-800 text-white border border-red-400/50 font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Remove
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleArchiveOrRestore(
+                          'restore',
+                          bulkList.map((c) => c.id)
+                        )
+                      }
+                      disabled={bulkList.length === 0 || archivingBusy}
+                      className="px-2.5 py-1 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white border border-emerald-300/50 font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+                    >
+                      {archivingBusy ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <ArchiveRestore className="w-3 h-3" />
+                      )}
+                      Restore ({bulkList.length})
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1182,14 +1383,68 @@ export function AdminCustomersPanel({
                 >
                   Select Page
                 </button>
+                {customerView === 'active' && (
+                  <button
+                    type="button"
+                    onClick={handleSelectAllEligible}
+                    disabled={selectingAllEligible}
+                    className="px-2.5 py-1 rounded-full bg-[#942134] hover:bg-[#831B2C] text-[#F5E8D5] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+                  >
+                    {selectingAllEligible && <Loader2 className="w-3 h-3 animate-spin" />}
+                    Select All
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Confirmation Prompt for Soft-Removing Selected Customer(s) */}
+          {archiveConfirmOpen && selectionMode && customerView === 'active' && (
+            <div className="p-3.5 rounded-2xl bg-[#EFE0C6] border-2 border-red-700/70 shadow-sm space-y-2.5">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-xs font-bold text-[#831B2C]">
+                    Remove {bulkList.length} selected customer{bulkList.length === 1 ? '' : 's'} from Registered Customers?
+                  </div>
+                  <div className="text-[11px] text-[#521621] font-medium">
+                    {bulkList
+                      .slice(0, 3)
+                      .map((c) => c.name)
+                      .join(', ')}
+                    {bulkList.length > 3 ? ` + ${bulkList.length - 3} more` : ''}
+                  </div>
+                  <p className="text-[10px] text-[#6E3A37]">
+                    Their favourites, registration date, and contact details are preserved safely and can be restored anytime from <strong>Archived</strong>.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={handleSelectAllEligible}
-                  disabled={selectingAllEligible}
-                  className="px-2.5 py-1 rounded-full bg-[#942134] hover:bg-[#831B2C] text-[#F5E8D5] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+                  disabled={archivingBusy}
+                  onClick={() => setArchiveConfirmOpen(false)}
+                  className="px-3.5 py-1.5 rounded-full bg-[#F5E8D5] border border-[#C89B42] text-[#521621] text-xs font-bold cursor-pointer"
                 >
-                  {selectingAllEligible && <Loader2 className="w-3 h-3 animate-spin" />}
-                  Select All
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={archivingBusy}
+                  onClick={() =>
+                    void handleArchiveOrRestore(
+                      'archive',
+                      bulkList.map((c) => c.id)
+                    )
+                  }
+                  className="px-4 py-1.5 rounded-full bg-red-700 hover:bg-red-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {archivingBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  Confirm Remove
                 </button>
               </div>
             </div>
@@ -1197,7 +1452,7 @@ export function AdminCustomersPanel({
 
           {/* Selected Removable Pills */}
           {isBulkMode && (
-            <div className="flex flex-wrap gap-1.5 p-1">
+            <div className="flex flex-wrap gap-1.5 p-1 max-h-20 overflow-y-auto overscroll-y-auto">
               {bulkList.map((c) => {
                 const validMob = Boolean(c.phone && isValidIndianMobileInput(c.phone));
                 return (
@@ -1214,7 +1469,7 @@ export function AdminCustomersPanel({
                     <button
                       type="button"
                       onClick={() => toggleBulkCustomer(c)}
-                      aria-label={`Remove ${c.name}`}
+                      aria-label={`Remove ${c.name} from selection`}
                       className="hover:text-red-700 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
@@ -1231,10 +1486,10 @@ export function AdminCustomersPanel({
             </div>
           )}
 
-          {/* Natural Document Flow Customer List (Zero Nested Scroll Traps on Mobile or Desktop) */}
+          {/* Designated Scrollable Customer Cards Container (~3-4 cards visible, natural parent scroll handoff at top/bottom) */}
           {loading ? (
-            <div className="space-y-2.5">
-              {Array.from({ length: 5 }).map((_, i) => (
+            <div className="space-y-2.5 max-h-[340px] sm:max-h-[380px] lg:max-h-[410px] overflow-y-auto overscroll-y-auto pr-1">
+              {Array.from({ length: 4 }).map((_, i) => (
                 <div
                   key={i}
                   className="h-20 rounded-2xl bg-[#EAD5B8]/70 animate-pulse border border-[#C89B42]/40"
@@ -1244,22 +1499,39 @@ export function AdminCustomersPanel({
           ) : customers.length === 0 ? (
             <div className="py-10 text-center text-xs sm:text-sm text-[#6E3A37] bg-[#EAD5B8]/60 rounded-2xl border border-[#C89B42]/40">
               {debouncedSearch
-                ? 'No registered customers match your search.'
-                : 'No registered customers yet. Customers appear automatically as they sign in.'}
+                ? `No ${customerView === 'archived' ? 'archived' : 'registered'} customers match your search.`
+                : customerView === 'archived'
+                  ? 'No archived customers. Long-press any customer card in Active view to soft-remove & archive.'
+                  : 'No registered customers yet. Customers appear automatically as they sign in.'}
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {customers.map((c) => (
-                <CustomerListCard
-                  key={c.id}
-                  customer={c}
-                  isDetailActive={selectedCustomer?.id === c.id}
-                  isChecked={Boolean(bulkSelection[c.id])}
-                  isSelectionMode={selectionMode}
-                  onCardClick={handleCardClick}
-                  onLongPressEnter={handleEnterLongPressSelection}
-                />
-              ))}
+            <div className="space-y-1.5">
+              <div
+                ref={listScrollRef}
+                onWheel={handleCustomerListWheel}
+                data-testid="registered-customers-scroll-list"
+                className="space-y-2.5 max-h-[340px] sm:max-h-[380px] lg:max-h-[410px] overflow-y-auto overscroll-y-auto pr-1.5 pb-0.5"
+              >
+                {customers.map((c) => (
+                  <CustomerListCard
+                    key={c.id}
+                    customer={c}
+                    isDetailActive={selectedCustomer?.id === c.id}
+                    isChecked={Boolean(bulkSelection[c.id])}
+                    isSelectionMode={selectionMode}
+                    isArchivedView={customerView === 'archived'}
+                    restoringSingle={archivingBusy}
+                    onCardClick={handleCardClick}
+                    onLongPressEnter={handleEnterLongPressSelection}
+                    onQuickRestore={(cust) => void handleArchiveOrRestore('restore', [cust.id])}
+                  />
+                ))}
+              </div>
+              {customers.length > 3 && (
+                <div className="text-[10px] text-[#6E3A37]/80 text-center font-medium pt-0.5">
+                  Showing {customers.length} customer{customers.length === 1 ? '' : 's'} • Scroll inside list or continue scrolling page
+                </div>
+              )}
             </div>
           )}
 
@@ -1310,15 +1582,25 @@ export function AdminCustomersPanel({
                     {selectedCustomer.email ? `• ${selectedCustomer.email}` : ''}
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-800 text-[#F5E8D5]">
-                  <UserCheck className="w-3 h-3" />
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                    selectedCustomer.status === 'archived'
+                      ? 'bg-amber-800 text-[#F5E8D5]'
+                      : 'bg-emerald-800 text-[#F5E8D5]'
+                  }`}
+                >
+                  {selectedCustomer.status === 'archived' ? (
+                    <Archive className="w-3 h-3" />
+                  ) : (
+                    <UserCheck className="w-3 h-3" />
+                  )}
                   {selectedCustomer.status}
                 </span>
               </div>
 
               <div className="space-y-2">
                 <div className="text-xs font-bold uppercase tracking-wider text-[#831B2C]">
-                  Customer&apos;s Favourite Jewellery ({selectedCustomer.favoriteCount})
+                  Customer&apos;s Favourite Jewellery ({selectedFavorites.length})
                 </div>
                 {loadingSelectedFavs ? (
                   <div className="h-14 rounded-xl bg-[#EAD5B8]/70 animate-pulse" />

@@ -148,7 +148,8 @@ export interface RegisteredCustomer {
   email?: string;
   phone?: string;
   provider: 'google' | 'profile' | 'phone';
-  status: 'active';
+  status: 'active' | 'archived';
+  archivedAt?: string;
   favoriteCount: number;
   favoriteIds?: number[];
   createdAt: string;
@@ -158,6 +159,8 @@ export interface RegisteredCustomer {
 export interface CustomerDirectoryResponse {
   customers: RegisteredCustomer[];
   total: number;
+  activeCount?: number;
+  archivedCount?: number;
   page: number;
   pageSize: number;
   totalPages: number;

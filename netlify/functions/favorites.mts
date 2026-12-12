@@ -1,5 +1,5 @@
 import type { Config } from "@netlify/functions";
-import { readUserFavorites, writeUserFavorites } from "./_db.mts";
+import { filterValidUniqueFavoriteIds, readItems, readUserFavorites, writeUserFavorites } from "./_db.mts";
 
 export default async (req: Request) => {
   if (req.method === "GET") {
@@ -8,7 +8,9 @@ export default async (req: Request) => {
     if (!userId) {
       return Response.json({ favoriteIds: [] });
     }
-    const favoriteIds = await readUserFavorites(userId);
+    const [rawFavs, items] = await Promise.all([readUserFavorites(userId), readItems()]);
+    const validSet = new Set(items.map((i) => i.id));
+    const favoriteIds = validSet.size > 0 ? filterValidUniqueFavoriteIds(rawFavs, validSet) : rawFavs;
     return Response.json({ favoriteIds });
   }
 

@@ -90,7 +90,8 @@ export interface StoredCustomer {
   email?: string;
   phone?: string;
   provider: "google" | "profile" | "phone";
-  status: "active";
+  status: "active" | "archived";
+  archivedAt?: string;
   favoriteCount: number;
   createdAt: string;
   lastSeenAt: string;
@@ -488,14 +489,72 @@ export function isValidIndianMobile(phone10: string): boolean {
   return /^[6-9]\d{9}$/.test(phone10);
 }
 
+export function normalizeCustomerStatus(status: unknown): "active" | "archived" {
+  return status === "archived" ? "archived" : "active";
+}
+
+export function filterValidUniqueFavoriteIds(
+  favoriteIds: number[],
+  validItemIds?: Set<number>
+): number[] {
+  const unique = Array.from(
+    new Set(favoriteIds.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0))
+  );
+  if (!validItemIds) return unique;
+  return unique.filter((id) => validItemIds.has(id));
+}
+
 export async function readCustomers(env: Env): Promise<StoredCustomer[]> {
   const data = await getKV(env).get<StoredCustomer[]>("customers.json", "json");
-  return Array.isArray(data) ? data : [];
+  if (!Array.isArray(data)) return [];
+  return data.map((c) => ({
+    ...c,
+    status: normalizeCustomerStatus(c.status),
+  }));
 }
 
 export async function writeCustomers(env: Env, customers: StoredCustomer[]): Promise<StoredCustomer[]> {
   await getKV(env).put("customers.json", JSON.stringify(customers));
   return customers;
+}
+
+export async function setCustomerArchiveStatus(
+  env: Env,
+  customerIds: string[],
+  action: "archive" | "restore"
+): Promise<{ updatedCount: number; activeCount: number; archivedCount: number }> {
+  const idSet = new Set(customerIds.map((id) => String(id || "").trim()).filter(Boolean));
+  const customers = await readCustomers(env);
+  if (idSet.size === 0) {
+    const activeCount = customers.filter((c) => normalizeCustomerStatus(c.status) !== "archived").length;
+    return { updatedCount: 0, activeCount, archivedCount: customers.length - activeCount };
+  }
+
+  const now = new Date().toISOString();
+  let updatedCount = 0;
+  const next = customers.map((c) => {
+    if (!idSet.has(c.id)) return c;
+    if (action === "archive") {
+      if (normalizeCustomerStatus(c.status) === "archived") return c;
+      updatedCount += 1;
+      return { ...c, status: "archived" as const, archivedAt: now };
+    }
+    if (normalizeCustomerStatus(c.status) === "active") return c;
+    updatedCount += 1;
+    const restored: StoredCustomer = { ...c, status: "active" as const };
+    delete restored.archivedAt;
+    return restored;
+  });
+
+  if (updatedCount > 0) {
+    await writeCustomers(env, next);
+  }
+  const activeCount = next.filter((c) => normalizeCustomerStatus(c.status) !== "archived").length;
+  return {
+    updatedCount,
+    activeCount,
+    archivedCount: next.length - activeCount,
+  };
 }
 
 export async function findExistingCustomer(
@@ -513,13 +572,16 @@ export async function findExistingCustomer(
     if (match) return match;
     const legacyFavs = await readUserFavorites(env, `user:${validEmail}`);
     if (legacyFavs.length > 0) {
+      const items = await readItems(env);
+      const validSet = new Set(items.map((i) => i.id));
+      const activeFavs = filterValidUniqueFavoriteIds(legacyFavs, validSet);
       return {
         id: `user:${validEmail}`,
         name: validEmail.split("@")[0],
         email: validEmail,
         provider: "profile",
         status: "active",
-        favoriteCount: legacyFavs.length,
+        favoriteCount: activeFavs.length,
         createdAt: new Date().toISOString(),
         lastSeenAt: new Date().toISOString(),
       };
@@ -584,6 +646,9 @@ export async function upsertCustomerRecord(
     input.id ||
     (validEmail ? `user:${validEmail}` : validPhone ? `phone:${validPhone}` : `user:${Date.now()}`);
   const favs = await readUserFavorites(env, derivedId);
+  const items = await readItems(env);
+  const validSet = new Set(items.map((i) => i.id));
+  const activeFavs = filterValidUniqueFavoriteIds(favs, validSet);
   const created: StoredCustomer = {
     id: derivedId,
     name:
@@ -593,7 +658,7 @@ export async function upsertCustomerRecord(
     ...(validPhone ? { phone: validPhone } : {}),
     provider: input.provider,
     status: "active",
-    favoriteCount: favs.length,
+    favoriteCount: activeFavs.length,
     createdAt: now,
     lastSeenAt: now,
   };
@@ -645,16 +710,21 @@ export async function readUserFavorites(env: Env, userId: string): Promise<numbe
   if (!userId) return [];
   const encoded = btoa(unescape(encodeURIComponent(userId))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const data = await getKV(env).get<number[]>(`favorites:${encoded}`, "json");
-  return Array.isArray(data) ? data.map((n) => Number(n)).filter(Number.isFinite) : [];
+  return Array.isArray(data)
+    ? filterValidUniqueFavoriteIds(data)
+    : [];
 }
 
 export async function writeUserFavorites(env: Env, userId: string, favoriteIds: number[]): Promise<number[]> {
   if (!userId) return [];
   const encoded = btoa(unescape(encodeURIComponent(userId))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const clean = Array.from(new Set(favoriteIds.map((n) => Number(n)).filter(Number.isFinite)));
+  const clean = filterValidUniqueFavoriteIds(favoriteIds);
+  const items = await readItems(env);
+  const validSet = new Set(items.map((i) => i.id));
+  const activeClean = validSet.size > 0 ? filterValidUniqueFavoriteIds(clean, validSet) : clean;
   await getKV(env).put(`favorites:${encoded}`, JSON.stringify(clean));
-  await syncCustomerFavoriteCount(env, userId, clean.length);
-  return clean;
+  await syncCustomerFavoriteCount(env, userId, activeClean.length);
+  return activeClean;
 }
 
 const LEGACY_BROKEN_IMAGE_MAP: Record<string, string> = {

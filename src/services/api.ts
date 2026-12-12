@@ -344,6 +344,7 @@ export const api = {
 
   async getCustomers(params?: {
     q?: string;
+    view?: 'active' | 'archived' | 'all';
     page?: number;
     pageSize?: number;
     includeFavorites?: boolean;
@@ -353,6 +354,7 @@ export const api = {
   }): Promise<CustomerDirectoryResponse> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
+    if (params?.view) qs.set('view', params.view);
     if (params?.page) qs.set('page', String(params.page));
     if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
     if (params?.includeFavorites) qs.set('includeFavorites', '1');
@@ -365,6 +367,18 @@ export const api = {
       signal: params?.signal,
     });
     return handleJson<CustomerDirectoryResponse>(res);
+  },
+
+  async updateCustomerArchiveStatus(
+    action: 'archive' | 'restore',
+    customerIds: string[]
+  ): Promise<{ updatedCount: number; activeCount: number; archivedCount: number }> {
+    const res = await fetch('/api/customers', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ action, customerIds }),
+    });
+    return handleJson<{ updatedCount: number; activeCount: number; archivedCount: number }>(res);
   },
 
   async getFavoritesBatch(userIds: string[], signal?: AbortSignal): Promise<Record<string, number[]>> {

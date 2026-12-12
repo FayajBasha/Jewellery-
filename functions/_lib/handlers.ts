@@ -12,10 +12,12 @@ import {
 } from "./auth";
 import type { CFContext } from "./cf-types";
 import {
+  filterValidUniqueFavoriteIds,
   findExistingCustomer,
   isValidCustomerEmail,
   isValidIndianMobile,
   normalizeCustomerEmail,
+  normalizeCustomerStatus,
   normalizeIndianMobile,
   normalizeWeightPrecision,
   readCategories,
@@ -27,8 +29,10 @@ import {
   readUserFavorites,
   readVisuals,
   resolveItemCategoryId,
+  setCustomerArchiveStatus,
   upsertCustomerRecord,
   writeCategories,
+  writeCustomers,
   writeInquiries,
   writeItems,
   writeRates,
@@ -736,7 +740,10 @@ export async function handleFavorites(ctx: CFContext): Promise<Response> {
   const { request: req, env } = ctx;
   if (req.method === "GET") {
     const userId = new URL(req.url).searchParams.get("userId") || "";
-    return Response.json({ favoriteIds: await readUserFavorites(env, userId) });
+    const [rawFavs, items] = await Promise.all([readUserFavorites(env, userId), readItems(env)]);
+    const validSet = new Set(items.map((i) => i.id));
+    const activeFavs = validSet.size > 0 ? filterValidUniqueFavoriteIds(rawFavs, validSet) : rawFavs;
+    return Response.json({ favoriteIds: activeFavs });
   }
   if (req.method === "PUT") {
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -1004,8 +1011,25 @@ export async function handleItemCoverImage(ctx: CFContext<{ id: string }>): Prom
 
 export async function handleCustomers(ctx: CFContext): Promise<Response> {
   const { request: req, env } = ctx;
-  if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
   if (!(await verifyAdminToken(req, env))) return unauthorizedResponse();
+
+  if (req.method === "PATCH") {
+    const body = (await req.json().catch(() => null)) as {
+      action?: unknown;
+      customerIds?: unknown;
+    } | null;
+    const action = body?.action === "restore" ? "restore" : body?.action === "archive" ? "archive" : null;
+    const customerIds = Array.isArray(body?.customerIds)
+      ? body!.customerIds.map((id) => String(id || "").trim()).filter(Boolean)
+      : [];
+    if (!action || customerIds.length === 0) {
+      return Response.json({ error: "Valid action and customerIds are required." }, { status: 400 });
+    }
+    const result = await setCustomerArchiveStatus(env, customerIds, action);
+    return Response.json(result);
+  }
+
+  if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
 
   const url = new URL(req.url);
   const favoriteForIdsParam = (url.searchParams.get("favoriteForIds") || "").trim();
@@ -1013,31 +1037,48 @@ export async function handleCustomers(ctx: CFContext): Promise<Response> {
     const ids = Array.from(
       new Set(favoriteForIdsParam.split(",").map((s) => s.trim()).filter(Boolean))
     ).slice(0, 100);
+    const items = await readItems(env);
+    const validSet = new Set(items.map((i) => i.id));
     const map: Record<string, number[]> = {};
     await Promise.all(
       ids.map(async (id) => {
-        map[id] = await readUserFavorites(env, id);
+        const rawFavs = await readUserFavorites(env, id);
+        map[id] = validSet.size > 0 ? filterValidUniqueFavoriteIds(rawFavs, validSet) : rawFavs;
       })
     );
     return Response.json({ favoritesByCustomer: map }, { headers: PUBLIC_CACHE_HEADERS });
   }
 
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+  const viewParam = url.searchParams.get("view");
+  const view: "active" | "archived" | "all" =
+    viewParam === "archived" ? "archived" : viewParam === "all" ? "all" : "active";
   const page = Math.max(1, Number(url.searchParams.get("page") || 1) || 1);
   const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get("pageSize") || 20) || 20));
   const includeFavorites = url.searchParams.get("includeFavorites") === "1";
   const eligibleOnly = url.searchParams.get("eligibleOnly") === "1";
 
-  const allCustomers = await readCustomers(env);
+  const [allCustomers, items] = await Promise.all([readCustomers(env), readItems(env)]);
+  const validItemIds = new Set(items.map((i) => i.id));
+
+  const activeCount = allCustomers.filter((c) => normalizeCustomerStatus(c.status) !== "archived").length;
+  const archivedCount = allCustomers.length - activeCount;
+
+  const effectiveView = eligibleOnly ? "active" : view;
+  let filtered =
+    effectiveView === "all"
+      ? allCustomers
+      : allCustomers.filter((c) => normalizeCustomerStatus(c.status) === effectiveView);
+
   const normalizedQDigits = q.replace(/\D/g, "");
-  let filtered = q
-    ? allCustomers.filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          (c.email && c.email.toLowerCase().includes(q)) ||
-          (c.phone && normalizedQDigits && c.phone.includes(normalizedQDigits))
-      )
-    : allCustomers;
+  if (q) {
+    filtered = filtered.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        (c.email && c.email.toLowerCase().includes(q)) ||
+        (c.phone && normalizedQDigits && c.phone.includes(normalizedQDigits))
+    );
+  }
 
   if (eligibleOnly) {
     filtered = filtered.filter((c) => Boolean(c.phone && isValidIndianMobile(normalizeIndianMobile(c.phone))));
@@ -1051,26 +1092,38 @@ export async function handleCustomers(ctx: CFContext): Promise<Response> {
     ? sorted
     : sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  const enriched = includeFavorites
-    ? await Promise.all(
-        slice.map(async (c: StoredCustomer) => {
-          const favoriteIds = await readUserFavorites(env, c.id);
-          return {
-            ...c,
-            favoriteIds,
-            favoriteCount: favoriteIds.length,
-          };
-        })
-      )
-    : slice.map((c: StoredCustomer) => ({
+  const repairedCounts = new Map<string, number>();
+  const enriched = await Promise.all(
+    slice.map(async (c: StoredCustomer) => {
+      const rawFavs = await readUserFavorites(env, c.id);
+      const activeIds =
+        validItemIds.size > 0 ? filterValidUniqueFavoriteIds(rawFavs, validItemIds) : rawFavs;
+      if (c.favoriteCount !== activeIds.length) {
+        repairedCounts.set(c.id, activeIds.length);
+      }
+      return {
         ...c,
-        favoriteIds: undefined,
-      }));
+        status: normalizeCustomerStatus(c.status),
+        favoriteCount: activeIds.length,
+        favoriteIds: includeFavorites ? activeIds : undefined,
+      };
+    })
+  );
+
+  // Lazily sync drifted stored counts back to customers.json without deleting favourite data
+  if (repairedCounts.size > 0) {
+    const healed = allCustomers.map((c) =>
+      repairedCounts.has(c.id) ? { ...c, favoriteCount: repairedCounts.get(c.id)! } : c
+    );
+    await writeCustomers(env, healed).catch(() => undefined);
+  }
 
   return Response.json(
     {
       customers: enriched,
       total,
+      activeCount,
+      archivedCount,
       page: safePage,
       pageSize,
       totalPages,

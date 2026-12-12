@@ -764,12 +764,17 @@ export function App() {
     [navigateCatalogPage],
   );
 
+  const activeItemIdSet = useMemo(() => new Set(items.map((item) => item.id)), [items]);
+
   const toggleFavorite = useCallback(
     (item: JewelryItem) => {
       setFavoriteIds((prev) => {
-        const next = prev.includes(item.id)
-          ? prev.filter((id) => id !== item.id)
-          : [item.id, ...prev];
+        const cleanPrev = Array.from(new Set(prev)).filter(
+          (id) => activeItemIdSet.size === 0 || activeItemIdSet.has(id)
+        );
+        const next = cleanPrev.includes(item.id)
+          ? cleanPrev.filter((id) => id !== item.id)
+          : [item.id, ...cleanPrev];
         if (customerUser) {
           api.saveUserFavorites(customerUser.id, next).catch(() => undefined);
         } else {
@@ -778,13 +783,16 @@ export function App() {
         return next;
       });
     },
-    [customerUser],
+    [customerUser, activeItemIdSet],
   );
 
   const removeFavorite = useCallback(
     (id: number) => {
       setFavoriteIds((prev) => {
-        const next = prev.filter((f) => f !== id);
+        const cleanPrev = Array.from(new Set(prev)).filter(
+          (fid) => activeItemIdSet.size === 0 || activeItemIdSet.has(fid)
+        );
+        const next = cleanPrev.filter((f) => f !== id);
         if (customerUser) {
           api.saveUserFavorites(customerUser.id, next).catch(() => undefined);
         } else {
@@ -793,7 +801,7 @@ export function App() {
         return next;
       });
     },
-    [customerUser],
+    [customerUser, activeItemIdSet],
   );
 
   const handleSignedIn = useCallback((user: CustomerUser) => {
@@ -814,10 +822,17 @@ export function App() {
     }
   }, []);
 
-  const favoriteItems = useMemo(
-    () => items.filter((item) => favoriteIds.includes(item.id)),
-    [items, favoriteIds],
-  );
+  const favoriteItems = useMemo(() => {
+    const seen = new Set<number>();
+    const out: JewelryItem[] = [];
+    for (const item of items) {
+      if (favoriteIds.includes(item.id) && !seen.has(item.id)) {
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [items, favoriteIds]);
 
   const openCircleItem = (circle: CircleItem & { categoryId?: string }) => {
     navigateCatalogPage({
