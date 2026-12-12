@@ -29,11 +29,21 @@
     box-sizing: border-box;
   }
 
+  button,
+  a,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
   html {
     scroll-behavior: smooth;
     scroll-padding-top: 96px;
     max-width: 100%;
     overflow-x: clip;
+    -webkit-overflow-scrolling: touch;
   }
 
   body {

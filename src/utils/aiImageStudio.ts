@@ -26,6 +26,7 @@ export interface ProcessedJewelryImage {
   cutoutDataUrl: string;
   studioDataUrl: string;
   usedAiSegmentation: boolean;
+  cleaningMode?: 'instant' | 'neural';
   durationMs: number;
 }
 
@@ -183,13 +184,21 @@ async function resizeBlobFast(
  */
 export async function prepareDirectJewelryBlob(
   file: File,
-  maxDim = 1280,
+  maxDim = 1120,
   signal?: AbortSignal
 ): Promise<Blob> {
+  // Fast-path small standard images immediately in ~0ms without unnecessary Canvas re-encoding
+  const mime = file.type.toLowerCase();
+  if (
+    file.size <= 700_000 &&
+    (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png' || mime === 'image/webp')
+  ) {
+    return file;
+  }
   return resizeBlobFast(file, maxDim, {
-    preserveAlpha: file.type === 'image/png' || file.type === 'image/webp',
-    mime: file.type === 'image/png' ? 'image/png' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
-    quality: 0.93,
+    preserveAlpha: mime === 'image/png' || mime === 'image/webp',
+    mime: mime === 'image/png' ? 'image/png' : mime === 'image/webp' ? 'image/webp' : 'image/jpeg',
+    quality: 0.9,
     signal,
   });
 }
@@ -583,12 +592,12 @@ async function segmentSubjectWithImgly(
   throwIfAborted(signal);
   const res = await fetch(originalDataUrl, { signal });
   const rawBlob = await res.blob();
-  // Segment a crisp 512px probe blob so preprocessing & ONNX run dramatically faster;
+  // Segment a snappy 384px probe blob so preprocessing & ONNX run fast;
   // full 1024px untouched RGB jewellery details are preserved afterwards in buildRefinedCutout().
-  const probeBlob = await resizeBlobFast(rawBlob, 512, {
+  const probeBlob = await resizeBlobFast(rawBlob, 384, {
     preserveAlpha: false,
     mime: 'image/jpeg',
-    quality: 0.9,
+    quality: 0.88,
     signal,
   });
 
@@ -646,14 +655,15 @@ async function segmentSubjectWithImgly(
 }
 
 /**
- * Multi-palette border-connected fallback when completely offline/CDN-blocked.
- * Uses up to 16 border color clusters so textured/gradient borders still separate.
+ * Sub-100ms perceptual edge-aware cutout + enclosed-loop cleaner.
+ * Clears tabletop noise, bokeh spots, gradients, and enclosed necklace/bangle pockets
+ * at 420px speed, then applies the matte to untouched 1024px RGB via buildRefinedCutout.
  */
-async function extractMultiPaletteCutout(
+async function extractFastPerceptualCutout(
   originalDataUrl: string
-): Promise<{ cutoutDataUrl: string; separated: boolean }> {
+): Promise<{ cutoutDataUrl: string; separated: boolean; confidence: number }> {
   const img = await loadImage(originalDataUrl);
-  const maxDim = 760;
+  const maxDim = 420;
   const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
   const w = Math.max(1, Math.round(img.width * scale));
   const h = Math.max(1, Math.round(img.height * scale));
@@ -662,8 +672,10 @@ async function extractMultiPaletteCutout(
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return { cutoutDataUrl: originalDataUrl, separated: false };
+  if (!ctx) return { cutoutDataUrl: originalDataUrl, separated: false, confidence: 0 };
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, w, h);
   const imageData = ctx.getImageData(0, 0, w, h);
   const data = imageData.data;
@@ -671,32 +683,41 @@ async function extractMultiPaletteCutout(
 
   if (hasExistingTransparency(data, total)) {
     const trimmed = trimTransparentCanvas(canvas, data, w, h);
-    return { cutoutDataUrl: trimmed || canvas.toDataURL('image/png'), separated: true };
+    return { cutoutDataUrl: trimmed || canvas.toDataURL('image/png'), separated: true, confidence: 0.98 };
   }
 
-  // Collect up to 16 distinct border color clusters
-  const palette: Array<[number, number, number]> = [];
-  const tryAddColor = (r: number, g: number, b: number) => {
-    for (const [pr, pg, pb] of palette) {
-      if (Math.hypot(r - pr, g - pg, b - pb) < 26) return;
-    }
-    if (palette.length < 16) palette.push([r, g, b]);
+  // Perceptual color distance squared (emphasizes luminance + green sensitivity)
+  const colorDistSq = (r1: number, g1: number, b1: number, r2: number, g2: number, b2: number) => {
+    const dr = r1 - r2;
+    const dg = g1 - g2;
+    const db = b1 - b2;
+    return dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
   };
 
-  const margin = Math.max(3, Math.round(Math.min(w, h) * 0.015));
-  const stepX = Math.max(1, Math.floor(w / 24));
-  const stepY = Math.max(1, Math.floor(h / 24));
+  // Sample up to 28 background color clusters around borders & subtle outer rim
+  const palette: Array<[number, number, number]> = [];
+  const tryAddColor = (r: number, g: number, b: number) => {
+    for (let k = 0; k < palette.length; k++) {
+      if (colorDistSq(r, g, b, palette[k][0], palette[k][1], palette[k][2]) < 160) return;
+    }
+    if (palette.length < 28) palette.push([r, g, b]);
+  };
+
+  const marginOuter = 1;
+  const marginInner = Math.max(4, Math.round(Math.min(w, h) * 0.025));
+  const stepX = Math.max(1, Math.floor(w / 32));
+  const stepY = Math.max(1, Math.floor(h / 32));
   for (let x = 0; x < w; x += stepX) {
-    const t = (margin * w + x) * 4;
-    const b = ((h - 1 - margin) * w + x) * 4;
-    tryAddColor(data[t], data[t + 1], data[t + 2]);
-    tryAddColor(data[b], data[b + 1], data[b + 2]);
+    for (const y of [marginOuter, marginInner, h - 1 - marginOuter, h - 1 - marginInner]) {
+      const p = (y * w + x) * 4;
+      tryAddColor(data[p], data[p + 1], data[p + 2]);
+    }
   }
   for (let y = 0; y < h; y += stepY) {
-    const l = (y * w + margin) * 4;
-    const r = (y * w + (w - 1 - margin)) * 4;
-    tryAddColor(data[l], data[l + 1], data[l + 2]);
-    tryAddColor(data[r], data[r + 1], data[r + 2]);
+    for (const x of [marginOuter, marginInner, w - 1 - marginOuter, w - 1 - marginInner]) {
+      const p = (y * w + x) * 4;
+      tryAddColor(data[p], data[p + 1], data[p + 2]);
+    }
   }
 
   const visited = new Uint8Array(total);
@@ -704,25 +725,27 @@ async function extractMultiPaletteCutout(
   const queue = new Int32Array(total);
   let head = 0;
   let tail = 0;
-  const maxDistSq = 38 * 38;
 
-  const matchesBorderPalette = (idx: number) => {
+  const borderPaletteThresholdSq = 28 * 28;
+  const strictPocketThresholdSq = 18 * 18;
+  const neighborContinuitySq = 13 * 13;
+
+  const matchesPalette = (idx: number, limitSq: number) => {
     const p = idx * 4;
     const r = data[p];
     const g = data[p + 1];
     const b = data[p + 2];
     for (let k = 0; k < palette.length; k++) {
-      const dr = r - palette[k][0];
-      const dg = g - palette[k][1];
-      const db = b - palette[k][2];
-      if (dr * dr + dg * dg + db * db <= maxDistSq) return true;
+      if (colorDistSq(r, g, b, palette[k][0], palette[k][1], palette[k][2]) <= limitSq) {
+        return true;
+      }
     }
     return false;
   };
 
   for (let x = 0; x < w; x++) {
     for (const idx of [x, (h - 1) * w + x]) {
-      if (!visited[idx] && matchesBorderPalette(idx)) {
+      if (!visited[idx] && matchesPalette(idx, borderPaletteThresholdSq)) {
         visited[idx] = 1;
         isBg[idx] = 1;
         queue[tail++] = idx;
@@ -731,7 +754,7 @@ async function extractMultiPaletteCutout(
   }
   for (let y = 0; y < h; y++) {
     for (const idx of [y * w, y * w + (w - 1)]) {
-      if (!visited[idx] && matchesBorderPalette(idx)) {
+      if (!visited[idx] && matchesPalette(idx, borderPaletteThresholdSq)) {
         visited[idx] = 1;
         isBg[idx] = 1;
         queue[tail++] = idx;
@@ -741,6 +764,10 @@ async function extractMultiPaletteCutout(
 
   while (head < tail) {
     const cur = queue[head++];
+    const cp = cur * 4;
+    const cr = data[cp];
+    const cg = data[cp + 1];
+    const cb = data[cp + 2];
     const cx = cur % w;
     const cy = (cur - cx) / w;
     const neighbors = [
@@ -750,7 +777,14 @@ async function extractMultiPaletteCutout(
       cy + 1 < h ? cur + w : -1,
     ];
     for (const n of neighbors) {
-      if (n !== -1 && !visited[n] && matchesBorderPalette(n)) {
+      if (n === -1 || visited[n]) continue;
+      const np = n * 4;
+      const nr = data[np];
+      const ng = data[np + 1];
+      const nb = data[np + 2];
+      // Flood across border-palette shades OR smooth non-edge background gradients
+      const stepSq = colorDistSq(cr, cg, cb, nr, ng, nb);
+      if (matchesPalette(n, borderPaletteThresholdSq) || (stepSq <= neighborContinuitySq && matchesPalette(n, 42 * 42))) {
         visited[n] = 1;
         isBg[n] = 1;
         queue[tail++] = n;
@@ -758,36 +792,72 @@ async function extractMultiPaletteCutout(
     }
   }
 
-  const ratio = tail / total;
-  if (ratio < 0.04 || ratio > 0.94) {
-    return { cutoutDataUrl: originalDataUrl, separated: false };
+  // Clean enclosed noisy pockets (loops of necklaces, jhumka drops, bangle centers)
+  // that closely match background palette without touching gold/ruby/emerald jewellery
+  for (let i = 0; i < total; i++) {
+    if (isBg[i]) continue;
+    const p = i * 4;
+    const r = data[p];
+    const g = data[p + 1];
+    const b = data[p + 2];
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+    // Skip vibrant gold/gems/pearls; only clear low-edge pockets closely matching border backdrop
+    if (sat > 0.36) continue;
+    if (matchesPalette(i, strictPocketThresholdSq)) {
+      isBg[i] = 1;
+      tail++;
+    }
+  }
+
+  const bgRatio = tail / total;
+  const fgRatio = 1 - bgRatio;
+  if (bgRatio < 0.08 || fgRatio < 0.04 || fgRatio > 0.88) {
+    return { cutoutDataUrl: originalDataUrl, separated: false, confidence: 0 };
   }
 
   const alpha = new Uint8ClampedArray(total);
+  let borderFgCount = 0;
+  const borderPerimeter = w * 2 + h * 2;
   for (let i = 0; i < total; i++) {
+    const x = i % w;
+    const y = (i - x) / w;
     if (isBg[i]) {
       alpha[i] = 0;
     } else {
-      const x = i % w;
-      const y = (i - x) / w;
+      if (x === 0 || x === w - 1 || y === 0 || y === h - 1) borderFgCount++;
       let bgN = 0;
       if (x > 0 && isBg[i - 1]) bgN++;
       if (x + 1 < w && isBg[i + 1]) bgN++;
       if (y > 0 && isBg[i - w]) bgN++;
       if (y + 1 < h && isBg[i + w]) bgN++;
-      alpha[i] = bgN > 0 ? Math.round(255 * Math.max(0.55, 1 - bgN * 0.14)) : 255;
+      alpha[i] = bgN > 0 ? Math.round(255 * Math.max(0.5, 1 - bgN * 0.16)) : 255;
     }
   }
 
   despeckleAlphaMask(alpha, w, h);
+
+  // Measure separation quality: well-isolated jewellery rarely floods border edges
+  const borderLeak = borderFgCount / Math.max(1, borderPerimeter);
+  const confidence =
+    borderLeak < 0.18 && fgRatio >= 0.06 && fgRatio <= 0.68
+      ? 0.9
+      : borderLeak < 0.32 && fgRatio <= 0.78
+        ? 0.74
+        : 0.45;
+
   for (let i = 0; i < total; i++) data[i * 4 + 3] = alpha[i];
   defringeSemiTransparentEdges(data, w, h);
   ctx.putImageData(imageData, 0, 0);
 
-  const trimmed = trimTransparentCanvas(canvas, data, w, h);
+  const maskDataUrl = canvas.toDataURL('image/png');
+  // Refine matte back onto full 1024px untouched original RGB so every jewel detail is razor sharp
+  const refined = await buildRefinedCutout(originalDataUrl, maskDataUrl);
   return {
-    cutoutDataUrl: trimmed || canvas.toDataURL('image/png'),
-    separated: true,
+    cutoutDataUrl: refined.cutoutDataUrl,
+    separated: refined.separated,
+    confidence: refined.separated ? confidence : 0,
   };
 }
 
@@ -909,6 +979,7 @@ export async function processNoisyJewelryImage(
     backdrop: StudioBackdrop;
     enhanceLuster: boolean;
     framing?: StudioFraming;
+    forceDeepAi?: boolean;
     signal?: AbortSignal;
     onStage?: (stage: string) => void;
   }
@@ -916,36 +987,51 @@ export async function processNoisyJewelryImage(
   const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   throwIfAborted(options.signal);
 
-  options.onStage?.('Preserving untouched original & analyzing image...');
+  options.onStage?.('Preserving untouched original & cleaning background...');
   const originalDataUrl = await normalizeToUntouchedDataUrl(source, 1024);
   throwIfAborted(options.signal);
 
   let cutoutDataUrl = originalDataUrl;
   let separated = false;
+  let cleaningMode: 'instant' | 'neural' = 'instant';
 
-  try {
-    options.onStage?.('AI removing noisy background...');
-    const rawMaskUrl = await segmentSubjectWithImgly(originalDataUrl, options.onStage, options.signal);
-    throwIfAborted(options.signal);
-    options.onStage?.('Refining gold & stone edges...');
-    const refined = await buildRefinedCutout(originalDataUrl, rawMaskUrl);
-    throwIfAborted(options.signal);
-    if (refined.separated) {
-      cutoutDataUrl = refined.cutoutDataUrl;
-      separated = true;
+  // Phase 1: Ultra-fast sub-100ms perceptual edge-aware cutout
+  const fastResult = options.forceDeepAi
+    ? { cutoutDataUrl: originalDataUrl, separated: false, confidence: 0 }
+    : await extractFastPerceptualCutout(originalDataUrl);
+  throwIfAborted(options.signal);
+
+  if (!options.forceDeepAi && fastResult.separated && fastResult.confidence >= 0.72) {
+    cutoutDataUrl = fastResult.cutoutDataUrl;
+    separated = true;
+    cleaningMode = 'instant';
+    if (aiWarmStatus === 'idle') {
+      void preloadAiStudioModel();
     }
-  } catch (err) {
-    if ((err as Error)?.name === 'AbortError') throw err;
-    console.warn('Primary AI segmentation failed, trying palette fallback:', err);
-  }
+  } else {
+    // Phase 2: Fast cached 384px neural segmentation for busy scenes / lifestyle shots
+    try {
+      options.onStage?.('AI removing complex background...');
+      const rawMaskUrl = await segmentSubjectWithImgly(originalDataUrl, options.onStage, options.signal);
+      throwIfAborted(options.signal);
+      options.onStage?.('Refining gold & stone edges...');
+      const refined = await buildRefinedCutout(originalDataUrl, rawMaskUrl);
+      throwIfAborted(options.signal);
+      if (refined.separated) {
+        cutoutDataUrl = refined.cutoutDataUrl;
+        separated = true;
+        cleaningMode = 'neural';
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+      console.warn('Neural segmentation skipped/failed, using fast cutout:', err);
+    }
 
-  if (!separated) {
-    throwIfAborted(options.signal);
-    options.onStage?.('Applying smart border background cleanup...');
-    const fallback = await extractMultiPaletteCutout(originalDataUrl);
-    throwIfAborted(options.signal);
-    cutoutDataUrl = fallback.cutoutDataUrl;
-    separated = fallback.separated;
+    if (!separated && fastResult.separated) {
+      cutoutDataUrl = fastResult.cutoutDataUrl;
+      separated = true;
+      cleaningMode = 'instant';
+    }
   }
 
   options.onStage?.('Composing luxury studio backdrop...');
@@ -966,6 +1052,143 @@ export async function processNoisyJewelryImage(
     cutoutDataUrl,
     studioDataUrl,
     usedAiSegmentation: separated,
+    cleaningMode,
     durationMs,
   };
+}
+
+export const DIRECT_BG_PRESETS: Array<{ id: string; label: string; color: string }> = [
+  { id: 'white', label: 'White', color: '#FFFFFF' },
+  { id: 'off-white', label: 'Off-White', color: '#FAF8F5' },
+  { id: 'cream', label: 'Cream', color: '#FDF5E6' },
+  { id: 'beige', label: 'Beige', color: '#EFE0C6' },
+  { id: 'light-grey', label: 'Light Grey', color: '#E5E7EB' },
+  { id: 'dark-grey', label: 'Dark Grey', color: '#374151' },
+  { id: 'black', label: 'Black', color: '#111111' },
+  { id: 'soft-gold', label: 'Soft Gold', color: '#F3E2BA' },
+  { id: 'maroon', label: 'Maroon', color: '#6D1628' },
+];
+
+/**
+ * Extracts a clean subject cutout from a Direct Upload image while keeping the original
+ * untouched and preserving exact jewellery edges, stones, shape, colour, and engravings.
+ * If clean separation fails, reports `separated: false` and leaves the original intact.
+ */
+export async function extractCleanSubjectForDirectBg(
+  source: File | string,
+  options?: { forceNeural?: boolean; signal?: AbortSignal; onStage?: (stage: string) => void }
+): Promise<{
+  originalDataUrl: string;
+  cutoutDataUrl: string;
+  separated: boolean;
+  usedNeural: boolean;
+}> {
+  throwIfAborted(options?.signal);
+  options?.onStage?.('Preserving original photo...');
+  const originalDataUrl = await normalizeToUntouchedDataUrl(source, 1024);
+  throwIfAborted(options?.signal);
+
+  const fast = options?.forceNeural
+    ? { cutoutDataUrl: originalDataUrl, separated: false, confidence: 0 }
+    : await extractFastPerceptualCutout(originalDataUrl);
+  throwIfAborted(options?.signal);
+
+  if (!options?.forceNeural && fast.separated && fast.confidence >= 0.72) {
+    return {
+      originalDataUrl,
+      cutoutDataUrl: fast.cutoutDataUrl,
+      separated: true,
+      usedNeural: false,
+    };
+  }
+
+  try {
+    options?.onStage?.('Separating background edges accurately...');
+    const rawMaskUrl = await segmentSubjectWithImgly(originalDataUrl, options?.onStage, options?.signal);
+    throwIfAborted(options?.signal);
+    const refined = await buildRefinedCutout(originalDataUrl, rawMaskUrl);
+    throwIfAborted(options?.signal);
+    if (refined.separated) {
+      return {
+        originalDataUrl,
+        cutoutDataUrl: refined.cutoutDataUrl,
+        separated: true,
+        usedNeural: true,
+      };
+    }
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+  }
+
+  if (fast.separated) {
+    return {
+      originalDataUrl,
+      cutoutDataUrl: fast.cutoutDataUrl,
+      separated: true,
+      usedNeural: false,
+    };
+  }
+
+  return {
+    originalDataUrl,
+    cutoutDataUrl: originalDataUrl,
+    separated: false,
+    usedNeural: false,
+  };
+}
+
+/**
+ * Composites an untouched jewellery cutout over a pure solid background colour or
+ * custom uploaded background image without cropping, artificial drop-shadows, or tinting.
+ */
+export async function compositeDirectBackground(
+  cutoutDataUrl: string,
+  options: {
+    color?: string;
+    backgroundImageUrl?: string;
+    size?: number;
+  }
+): Promise<string> {
+  const size = options.size || 960;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return cutoutDataUrl;
+
+  // 1. Paint pure solid colour OR cover-fitted custom background image
+  ctx.fillStyle = options.color || '#FFFFFF';
+  ctx.fillRect(0, 0, size, size);
+
+  if (options.backgroundImageUrl) {
+    try {
+      const bgImg = await loadImage(options.backgroundImageUrl);
+      const coverScale = Math.max(size / bgImg.width, size / bgImg.height);
+      const bgW = bgImg.width * coverScale;
+      const bgH = bgImg.height * coverScale;
+      const bgX = (size - bgW) / 2;
+      const bgY = (size - bgH) / 2;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bgImg, bgX, bgY, bgW, bgH);
+    } catch {
+      // keep solid color fallback cleanly
+    }
+  }
+
+  // 2. Draw untouched jewellery foreground centered with generous margin (no cropping, no distortion)
+  const fgImg = await loadImage(cutoutDataUrl);
+  const pad = size * 0.065;
+  const avail = size - pad * 2;
+  const scale = Math.min(avail / fgImg.width, avail / fgImg.height);
+  const drawW = fgImg.width * scale;
+  const drawH = fgImg.height * scale;
+  const dx = (size - drawW) / 2;
+  const dy = (size - drawH) / 2;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(fgImg, dx, dy, drawW, drawH);
+
+  return canvas.toDataURL('image/jpeg', 0.93);
 }

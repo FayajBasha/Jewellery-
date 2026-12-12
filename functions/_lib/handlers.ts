@@ -12,6 +12,7 @@ import {
 } from "./auth";
 import type { CFContext } from "./cf-types";
 import {
+  findExistingCustomer,
   isValidCustomerEmail,
   isValidIndianMobile,
   normalizeCustomerEmail,
@@ -235,13 +236,24 @@ export async function handleUserAuth(ctx: CFContext): Promise<Response> {
       { status: 400 }
     );
   }
-  if (!submittedName && !email) {
-    return Response.json({ error: "Please enter your name along with your mobile number." }, { status: 400 });
+
+  const existing = await findExistingCustomer(env, {
+    email: email || undefined,
+    phone: phone || undefined,
+  });
+
+  // Only ask for Name when this is a brand-new customer who has not registered yet
+  if (!existing && !submittedName) {
+    return Response.json({
+      needsName: true,
+      identifierType: phone ? "phone" : "email",
+    });
   }
 
   const provider: "profile" | "phone" = email ? "profile" : "phone";
   const record = await upsertCustomerRecord(env, {
-    name: submittedName || undefined,
+    id: existing?.id,
+    name: submittedName || existing?.name || undefined,
     email: email || undefined,
     phone: phone || undefined,
     provider,
@@ -651,8 +663,8 @@ export async function handleSettings(ctx: CFContext): Promise<Response> {
           : current.footerPhone ?? current.phone,
       reminderTemplate:
         body.reminderTemplate !== undefined
-          ? String(body.reminderTemplate).trim() || "Come and Visit Our Shop!"
-          : current.reminderTemplate || "Come and Visit Our Shop!",
+          ? String(body.reminderTemplate).trim()
+          : current.reminderTemplate ?? "Come and Visit Our Shop!",
       updatedAt: new Date().toISOString(),
     };
     await writeSettings(env, updated);
@@ -793,7 +805,13 @@ export async function handleUploadImage(ctx: CFContext): Promise<Response> {
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   }
 
-  const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
+  const ext = contentType.includes("png")
+    ? "png"
+    : contentType.includes("webp")
+      ? "webp"
+      : contentType.includes("avif")
+        ? "avif"
+        : "jpg";
   const randBytes = new Uint8Array(5);
   crypto.getRandomValues(randBytes);
   const hex = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -938,36 +956,64 @@ export async function handleCustomers(ctx: CFContext): Promise<Response> {
   if (!(await verifyAdminToken(req, env))) return unauthorizedResponse();
 
   const url = new URL(req.url);
+  const favoriteForIdsParam = (url.searchParams.get("favoriteForIds") || "").trim();
+  if (favoriteForIdsParam) {
+    const ids = Array.from(
+      new Set(favoriteForIdsParam.split(",").map((s) => s.trim()).filter(Boolean))
+    ).slice(0, 100);
+    const map: Record<string, number[]> = {};
+    await Promise.all(
+      ids.map(async (id) => {
+        map[id] = await readUserFavorites(env, id);
+      })
+    );
+    return Response.json({ favoritesByCustomer: map }, { headers: PUBLIC_CACHE_HEADERS });
+  }
+
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
   const page = Math.max(1, Number(url.searchParams.get("page") || 1) || 1);
   const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get("pageSize") || 20) || 20));
+  const includeFavorites = url.searchParams.get("includeFavorites") === "1";
+  const eligibleOnly = url.searchParams.get("eligibleOnly") === "1";
 
   const allCustomers = await readCustomers(env);
-  const filtered = q
+  const normalizedQDigits = q.replace(/\D/g, "");
+  let filtered = q
     ? allCustomers.filter(
         (c) =>
           c.name.toLowerCase().includes(q) ||
           (c.email && c.email.toLowerCase().includes(q)) ||
-          (c.phone && c.phone.includes(q.replace(/\D/g, "") || q))
+          (c.phone && normalizedQDigits && c.phone.includes(normalizedQDigits))
       )
     : allCustomers;
+
+  if (eligibleOnly) {
+    filtered = filtered.filter((c) => Boolean(c.phone && isValidIndianMobile(normalizeIndianMobile(c.phone))));
+  }
 
   const sorted = [...filtered].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
   const total = sorted.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, totalPages);
-  const slice = sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const slice = eligibleOnly && url.searchParams.get("all") === "1"
+    ? sorted
+    : sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  const enriched = await Promise.all(
-    slice.map(async (c: StoredCustomer) => {
-      const favoriteIds = await readUserFavorites(env, c.id);
-      return {
+  const enriched = includeFavorites
+    ? await Promise.all(
+        slice.map(async (c: StoredCustomer) => {
+          const favoriteIds = await readUserFavorites(env, c.id);
+          return {
+            ...c,
+            favoriteIds,
+            favoriteCount: favoriteIds.length,
+          };
+        })
+      )
+    : slice.map((c: StoredCustomer) => ({
         ...c,
-        favoriteIds,
-        favoriteCount: favoriteIds.length,
-      };
-    })
-  );
+        favoriteIds: undefined,
+      }));
 
   return Response.json(
     {
@@ -989,6 +1035,30 @@ export async function handleReminders(ctx: CFContext): Promise<Response> {
   const hasTwilio = Boolean(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM_NUMBER);
 
   if (req.method === "GET") {
+    const url = new URL(req.url);
+    const checkMessageId = (url.searchParams.get("messageId") || "").trim();
+    const providerParam = (url.searchParams.get("provider") || "").trim();
+    if (checkMessageId && providerParam === "twilio" && hasTwilio) {
+      try {
+        const auth = btoa(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`);
+        const msgRes = await fetch(
+          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(env.TWILIO_ACCOUNT_SID!)}/Messages/${encodeURIComponent(checkMessageId)}.json`,
+          { headers: { Authorization: `Basic ${auth}` } }
+        );
+        const msgData = (await msgRes.json().catch(() => ({}))) as Record<string, any>;
+        if (msgRes.ok) {
+          return Response.json({
+            ok: msgData.status !== "failed" && msgData.status !== "undelivered",
+            status: msgData.status || "unknown",
+            provider: "twilio",
+            messageId: checkMessageId,
+            error: msgData.error_message || undefined,
+          });
+        }
+      } catch {
+        // fall through cleanly
+      }
+    }
     return Response.json(
       {
         providers: {
@@ -1037,12 +1107,14 @@ export async function handleReminders(ctx: CFContext): Promise<Response> {
             recipient_type: "individual",
             to: `91${phone10}`,
             type: "text",
-            text: { preview_url: false, body: message },
+            text: { preview_url: true, body: message },
           }),
         }
       );
       const data = (await res.json().catch(() => ({}))) as Record<string, any>;
       if (!res.ok) {
+        const errCode = Number(data?.error?.code || 0);
+        const status = res.status === 429 || errCode === 130429 ? 429 : res.status >= 400 && res.status < 500 ? res.status : 502;
         return Response.json(
           {
             ok: false,
@@ -1050,12 +1122,14 @@ export async function handleReminders(ctx: CFContext): Promise<Response> {
             provider: "whatsapp-cloud",
             error: data?.error?.message || `WhatsApp Cloud API returned ${res.status}`,
           },
-          { status: 502 }
+          { status }
         );
       }
+      const rawStatus = String(data?.messages?.[0]?.message_status || "accepted").toLowerCase();
+      const mappedStatus = rawStatus === "sent" || rawStatus === "delivered" || rawStatus === "read" ? rawStatus : "accepted";
       return Response.json({
         ok: true,
-        status: "sent",
+        status: mappedStatus,
         provider: "whatsapp-cloud",
         channel,
         toPhone: e164,
@@ -1092,6 +1166,7 @@ export async function handleReminders(ctx: CFContext): Promise<Response> {
       );
       const data = (await res.json().catch(() => ({}))) as Record<string, any>;
       if (!res.ok) {
+        const status = res.status === 429 ? 429 : res.status >= 400 && res.status < 500 ? res.status : 502;
         return Response.json(
           {
             ok: false,
@@ -1099,12 +1174,14 @@ export async function handleReminders(ctx: CFContext): Promise<Response> {
             provider: "twilio",
             error: data?.message || `Twilio returned ${res.status}`,
           },
-          { status: 502 }
+          { status }
         );
       }
+      const twStatus = String(data?.status || "accepted").toLowerCase();
+      const mappedStatus = twStatus === "sent" || twStatus === "delivered" || twStatus === "read" ? twStatus : "accepted";
       return Response.json({
         ok: true,
-        status: "sent",
+        status: mappedStatus,
         provider: "twilio",
         channel,
         toPhone: e164,
@@ -1125,7 +1202,7 @@ export async function handleReminders(ctx: CFContext): Promise<Response> {
       status: "unconfigured",
       channel,
       error:
-        "Server messaging provider is not configured (requires Meta WhatsApp Cloud API or Twilio credentials in environment variables). Use 'Send via WhatsApp / SMS App' for direct device messaging.",
+        "WhatsApp Business API / Twilio credentials are not configured on the server. Set WHATSAPP_CLOUD_TOKEN + WHATSAPP_PHONE_NUMBER_ID (or Twilio env variables) for Direct Send, or switch to 'Open App' for manual sending.",
     },
     { status: 501 }
   );

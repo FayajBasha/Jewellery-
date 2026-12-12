@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 import netlify from '@netlify/vite-plugin';
 
 const ortWasmEntry = path.resolve(
-  __dirname,
+  import.meta.dirname,
   'node_modules/onnxruntime-web/dist/ort.wasm.min.mjs'
 );
 
@@ -18,6 +18,18 @@ export default defineConfig({
       database: { enabled: false },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-motion', test: /framer-motion/ },
+            { name: 'vendor-icons', test: /lucide-react/ },
+          ],
+        },
+      },
+    },
+  },
   resolve: {
     alias: [
       // @imgly/background-removal overrides ort.env.wasm.wasmPaths via config.publicPath at runtime,

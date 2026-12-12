@@ -445,7 +445,7 @@ export async function readSettings(env: Env): Promise<StoredSettings> {
           ? data.footerPhone
           : data.phone || fallback.phone,
       reminderTemplate:
-        typeof data.reminderTemplate === "string" && data.reminderTemplate.trim()
+        typeof data.reminderTemplate === "string"
           ? data.reminderTemplate
           : fallback.reminderTemplate,
     };
@@ -496,6 +496,42 @@ export async function readCustomers(env: Env): Promise<StoredCustomer[]> {
 export async function writeCustomers(env: Env, customers: StoredCustomer[]): Promise<StoredCustomer[]> {
   await getKV(env).put("customers.json", JSON.stringify(customers));
   return customers;
+}
+
+export async function findExistingCustomer(
+  env: Env,
+  input: { email?: string; phone?: string }
+): Promise<StoredCustomer | null> {
+  const customers = await readCustomers(env);
+  const email = normalizeCustomerEmail(input.email);
+  const phone = normalizeIndianMobile(input.phone);
+  const validEmail = email && isValidCustomerEmail(email) ? email : "";
+  const validPhone = phone && isValidIndianMobile(phone) ? phone : "";
+
+  if (validEmail) {
+    const match = customers.find((c) => c.email && normalizeCustomerEmail(c.email) === validEmail);
+    if (match) return match;
+    const legacyFavs = await readUserFavorites(env, `user:${validEmail}`);
+    if (legacyFavs.length > 0) {
+      return {
+        id: `user:${validEmail}`,
+        name: validEmail.split("@")[0],
+        email: validEmail,
+        provider: "profile",
+        status: "active",
+        favoriteCount: legacyFavs.length,
+        createdAt: new Date().toISOString(),
+        lastSeenAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  if (validPhone) {
+    const match = customers.find((c) => c.phone && normalizeIndianMobile(c.phone) === validPhone);
+    if (match) return match;
+  }
+
+  return null;
 }
 
 export async function upsertCustomerRecord(

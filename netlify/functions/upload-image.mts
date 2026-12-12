@@ -84,7 +84,9 @@ export default async (req: Request) => {
     ? "png"
     : contentType.includes("webp")
       ? "webp"
-      : "jpg";
+      : contentType.includes("avif")
+        ? "avif"
+        : "jpg";
   const key = `jewel-${Date.now()}-${crypto.randomBytes(5).toString("hex")}.${ext}`;
 
   const store = getStore("jewelry-images");

@@ -41,6 +41,7 @@ export function JewelryCard({
           src={item.coverImageUrl || '/images/kasu-haram.svg'}
           alt={item.name}
           loading="lazy"
+          decoding="async"
           onError={(e) => {
             if (!e.currentTarget.dataset.fb) {
               e.currentTarget.dataset.fb = '1';

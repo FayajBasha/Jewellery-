@@ -14,13 +14,21 @@ import {
   User,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CollectionPage } from './components/CollectionPage';
+const CollectionPage = lazy(() =>
+  import('./components/CollectionPage').then((m) => ({ default: m.CollectionPage }))
+);
 import { CollectionShowcases } from './components/CollectionShowcases';
-import { CustomerAuthModal } from './components/CustomerAuthModal';
-import { FavoritesDrawer } from './components/FavoritesDrawer';
+const CustomerAuthModal = lazy(() =>
+  import('./components/CustomerAuthModal').then((m) => ({ default: m.CustomerAuthModal }))
+);
+const FavoritesDrawer = lazy(() =>
+  import('./components/FavoritesDrawer').then((m) => ({ default: m.FavoritesDrawer }))
+);
 import { Header, type CatalogViewConfig } from './components/Header';
 import { HeroShowcase } from './components/HeroShowcase';
-import { ItemDetailModal } from './components/ItemDetailModal';
+const ItemDetailModal = lazy(() =>
+  import('./components/ItemDetailModal').then((m) => ({ default: m.ItemDetailModal }))
+);
 import { MetalRatesBar } from './components/MetalRatesBar';
 import { ShowroomSection } from './components/ShowroomSection';
 import { SplashIntro } from './components/SplashIntro';
@@ -1416,42 +1424,50 @@ export function App() {
       </div>
 
       {/* Item Full Detail Modal (Touch/Pinch Zoom + Net/Gross/Stone Weight + Hallmark KDM) */}
-      <ItemDetailModal
-        item={selectedItem}
-        settings={settings}
-        isFavorite={selectedItem ? favoriteIds.includes(selectedItem.id) : false}
-        onToggleFavorite={toggleFavorite}
-        onClose={() => {
-          setSelectedItem(null);
-          if (typeof window !== 'undefined' && window.location.search.includes('item=')) {
-            window.history.replaceState({}, '', window.location.pathname || '/');
-          }
-        }}
-      />
+      <Suspense fallback={null}>
+        {selectedItem && (
+          <ItemDetailModal
+            item={selectedItem}
+            settings={settings}
+            isFavorite={selectedItem ? favoriteIds.includes(selectedItem.id) : false}
+            onToggleFavorite={toggleFavorite}
+            onClose={() => {
+              setSelectedItem(null);
+              if (typeof window !== 'undefined' && window.location.search.includes('item=')) {
+                window.history.replaceState({}, '', window.location.pathname || '/');
+              }
+            }}
+          />
+        )}
 
-      {/* Favorites / Showroom Shortlist Drawer */}
-      <FavoritesDrawer
-        open={favoritesOpen}
-        onClose={() => setFavoritesOpen(false)}
-        favorites={favoriteItems}
-        settings={settings}
-        customerUser={customerUser}
-        onOpenAuth={() => setAuthModalOpen(true)}
-        onRemoveFavorite={removeFavorite}
-        onOpenItem={(item) => {
-          setFavoritesOpen(false);
-          setSelectedItem(item);
-        }}
-      />
+        {/* Favorites / Showroom Shortlist Drawer */}
+        {favoritesOpen && (
+          <FavoritesDrawer
+            open={favoritesOpen}
+            onClose={() => setFavoritesOpen(false)}
+            favorites={favoriteItems}
+            settings={settings}
+            customerUser={customerUser}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onRemoveFavorite={removeFavorite}
+            onOpenItem={(item) => {
+              setFavoritesOpen(false);
+              setSelectedItem(item);
+            }}
+          />
+        )}
 
-      {/* Customer Google / Profile Sign-In Modal */}
-      <CustomerAuthModal
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        user={customerUser}
-        onSignedIn={handleSignedIn}
-        onSignOut={handleSignOut}
-      />
+        {/* Customer Mobile / Email / Google Sign-In Modal */}
+        {authModalOpen && (
+          <CustomerAuthModal
+            open={authModalOpen}
+            onClose={() => setAuthModalOpen(false)}
+            user={customerUser}
+            onSignedIn={handleSignedIn}
+            onSignOut={handleSignOut}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

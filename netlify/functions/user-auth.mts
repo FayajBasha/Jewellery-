@@ -1,5 +1,6 @@
 import type { Config } from "@netlify/functions";
 import {
+  findExistingCustomer,
   isValidCustomerEmail,
   isValidIndianMobile,
   normalizeCustomerEmail,
@@ -103,13 +104,23 @@ export default async (req: Request) => {
       { status: 400 }
     );
   }
-  if (!submittedName && !email) {
-    return Response.json({ error: "Please enter your name along with your mobile number." }, { status: 400 });
+
+  const existing = await findExistingCustomer({
+    email: email || undefined,
+    phone: phone || undefined,
+  });
+
+  if (!existing && !submittedName) {
+    return Response.json({
+      needsName: true,
+      identifierType: phone ? "phone" : "email",
+    });
   }
 
   const provider: "profile" | "phone" = email ? "profile" : "phone";
   const record = await upsertCustomerRecord({
-    name: submittedName || undefined,
+    id: existing?.id,
+    name: submittedName || existing?.name || undefined,
     email: email || undefined,
     phone: phone || undefined,
     provider,

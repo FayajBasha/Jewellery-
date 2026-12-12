@@ -40,8 +40,8 @@ export default async (req: Request) => {
           : current.footerPhone ?? current.phone,
       reminderTemplate:
         body.reminderTemplate !== undefined
-          ? String(body.reminderTemplate).trim() || "Come and Visit Our Shop!"
-          : current.reminderTemplate || "Come and Visit Our Shop!",
+          ? String(body.reminderTemplate).trim()
+          : current.reminderTemplate ?? "Come and Visit Our Shop!",
       updatedAt: new Date().toISOString(),
     };
 

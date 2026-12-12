@@ -226,14 +226,15 @@ export const api = {
     name?: string;
     email?: string;
     phone?: string;
-  }): Promise<CustomerUser> {
+  }): Promise<{ user?: CustomerUser; needsName?: boolean; identifierType?: 'phone' | 'email' }> {
     const res = await fetch('/api/user-auth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await handleJson<{ user: CustomerUser }>(res);
-    return data.user;
+    return handleJson<{ user?: CustomerUser; needsName?: boolean; identifierType?: 'phone' | 'email' }>(
+      res
+    );
   },
 
   async uploadImage(dataUrl: string): Promise<{ url: string }> {
@@ -256,49 +257,88 @@ export const api = {
         return;
       }
 
-      const xhr = new XMLHttpRequest();
-      const rawMime = String(fileOrBlob.type || 'image/jpeg').toLowerCase();
-      const contentType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      const reader = new FileReader();
+      let xhr: XMLHttpRequest | null = null;
+      let settled = false;
+
+      const cleanup = () => {
+        signal?.removeEventListener('abort', handleAbort);
+      };
 
       const handleAbort = () => {
-        xhr.abort();
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          reader.abort();
+        } catch {
+          // ignore
+        }
+        try {
+          xhr?.abort();
+        } catch {
+          // ignore
+        }
         reject(new DOMException('Upload cancelled', 'AbortError'));
       };
+
       signal?.addEventListener('abort', handleAbort, { once: true });
 
-      xhr.open('POST', '/api/upload-image', true);
-      xhr.setRequestHeader('Content-Type', contentType);
-      const token = getAdminToken();
-      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-
-      xhr.upload.onprogress = (evt) => {
-        if (evt.lengthComputable && evt.total > 0) {
-          onProgress?.(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
-        }
+      reader.onerror = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error('Failed to read image file.'));
       };
 
-      xhr.onload = () => {
-        signal?.removeEventListener('abort', handleAbort);
-        let parsed: any = null;
-        try {
-          parsed = JSON.parse(xhr.responseText || '{}');
-        } catch {
-          parsed = null;
+      reader.onload = () => {
+        if (settled) return;
+        if (signal?.aborted) {
+          handleAbort();
+          return;
         }
-        if (xhr.status >= 200 && xhr.status < 300 && parsed?.url) {
-          onProgress?.(100);
-          resolve(parsed as { url: string; key?: string });
-        } else {
-          reject(new Error(parsed?.error || `Upload failed (${xhr.status})`));
-        }
+        const dataUrl = String(reader.result || '');
+        xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/upload-image', true);
+        xhr.setRequestHeader('Content-Type', 'application/json');
+        const token = getAdminToken();
+        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable && evt.total > 0) {
+            onProgress?.(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+          }
+        };
+
+        xhr.onload = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          let parsed: any = null;
+          try {
+            parsed = JSON.parse(xhr?.responseText || '{}');
+          } catch {
+            parsed = null;
+          }
+          if (xhr && xhr.status >= 200 && xhr.status < 300 && parsed?.url) {
+            onProgress?.(100);
+            resolve(parsed as { url: string; key?: string });
+          } else {
+            reject(new Error(parsed?.error || `Upload failed (${xhr?.status || 0})`));
+          }
+        };
+
+        xhr.onerror = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error('Network error while uploading image.'));
+        };
+
+        xhr.send(JSON.stringify({ dataUrl }));
       };
 
-      xhr.onerror = () => {
-        signal?.removeEventListener('abort', handleAbort);
-        reject(new Error('Network error while uploading image.'));
-      };
-
-      xhr.send(fileOrBlob);
+      reader.readAsDataURL(fileOrBlob);
     });
   },
 
@@ -306,17 +346,49 @@ export const api = {
     q?: string;
     page?: number;
     pageSize?: number;
+    includeFavorites?: boolean;
+    eligibleOnly?: boolean;
+    all?: boolean;
+    signal?: AbortSignal;
   }): Promise<CustomerDirectoryResponse> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.page) qs.set('page', String(params.page));
     if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    if (params?.includeFavorites) qs.set('includeFavorites', '1');
+    if (params?.eligibleOnly) qs.set('eligibleOnly', '1');
+    if (params?.all) qs.set('all', '1');
     const query = qs.toString();
     const res = await fetch(`/api/customers${query ? `?${query}` : ''}`, {
       headers: { ...authHeaders() },
       cache: 'no-store',
+      signal: params?.signal,
     });
     return handleJson<CustomerDirectoryResponse>(res);
+  },
+
+  async getFavoritesBatch(userIds: string[], signal?: AbortSignal): Promise<Record<string, number[]>> {
+    if (userIds.length === 0) return {};
+    const qs = new URLSearchParams({ favoriteForIds: userIds.join(',') });
+    const res = await fetch(`/api/customers?${qs.toString()}`, {
+      headers: { ...authHeaders() },
+      cache: 'no-store',
+      signal,
+    });
+    const data = await handleJson<{ favoritesByCustomer: Record<string, number[]> }>(res);
+    return data.favoritesByCustomer || {};
+  },
+
+  async checkReminderStatus(
+    messageId: string,
+    provider: string
+  ): Promise<Partial<ReminderSendResult>> {
+    const qs = new URLSearchParams({ messageId, provider });
+    const res = await fetch(`/api/reminders?${qs.toString()}`, {
+      headers: { ...authHeaders() },
+      cache: 'no-store',
+    });
+    return handleJson<Partial<ReminderSendResult>>(res);
   },
 
   async getReminderCapabilities(): Promise<ReminderCapabilities> {

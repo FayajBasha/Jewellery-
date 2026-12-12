@@ -150,7 +150,7 @@ export interface RegisteredCustomer {
   provider: 'google' | 'profile' | 'phone';
   status: 'active';
   favoriteCount: number;
-  favoriteIds: number[];
+  favoriteIds?: number[];
   createdAt: string;
   lastSeenAt: string;
 }
@@ -170,7 +170,7 @@ export interface ReminderCapabilities {
 
 export interface ReminderSendResult {
   ok: boolean;
-  status: 'sent' | 'failed' | 'unconfigured';
+  status: 'accepted' | 'sent' | 'delivered' | 'read' | 'failed' | 'unconfigured';
   provider?: string;
   channel: 'whatsapp' | 'sms';
   toPhone?: string;

@@ -67,7 +67,10 @@ import {
   type WeightPrecision,
 } from '../types/jewelry';
 import {
+  compositeDirectBackground,
   compositeStudioImage,
+  DIRECT_BG_PRESETS,
+  extractCleanSubjectForDirectBg,
   getAiStudioWarmStatus,
   preloadAiStudioModel,
   prepareDirectJewelryBlob,
@@ -229,6 +232,7 @@ export function AdminPortal({
   const [aiWarmStatus, setAiWarmStatus] = useState<AiWarmStatus>(() => getAiStudioWarmStatus());
   const [aiElapsedMs, setAiElapsedMs] = useState(0);
   const [aiDurationMs, setAiDurationMs] = useState<number | null>(null);
+  const [aiCleaningMode, setAiCleaningMode] = useState<'instant' | 'neural' | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
   const [uploadQueue, setUploadQueue] = useState<DirectUploadTask[]>([]);
   const uploadControllersRef = useRef<Map<string, AbortController>>(new Map());
@@ -241,6 +245,20 @@ export function AdminPortal({
   const [aiTargetSlotUrl, setAiTargetSlotUrl] = useState<string | null>(null);
   const [aiApproved, setAiApproved] = useState(false);
   const [applyingAi, setApplyingAi] = useState(false);
+
+  // Direct Upload custom background colour / custom background image state
+  const [directBgActiveMode, setDirectBgActiveMode] = useState<'original' | 'custom'>('original');
+  const [directLocalPreviewUrl, setDirectLocalPreviewUrl] = useState<string | null>(null);
+  const [directBgOriginalUrl, setDirectBgOriginalUrl] = useState<string | null>(null);
+  const [directBgCutoutUrl, setDirectBgCutoutUrl] = useState<string | null>(null);
+  const [directBgCutoutForUrl, setDirectBgCutoutForUrl] = useState<string | null>(null);
+  const [directBgPreviewUrl, setDirectBgPreviewUrl] = useState<string | null>(null);
+  const [directBgColor, setDirectBgColor] = useState<string>('#FFFFFF');
+  const [directBgCustomImgUrl, setDirectBgCustomImgUrl] = useState<string | null>(null);
+  const [directBgBusy, setDirectBgBusy] = useState(false);
+  const [directBgApproved, setDirectBgApproved] = useState(false);
+  const [directBgNote, setDirectBgNote] = useState<string | null>(null);
+
   const [replacingGalleryIdx, setReplacingGalleryIdx] = useState<number | null>(null);
   const [audiencePrompted, setAudiencePrompted] = useState(false);
   const uploadingGallery = uploadQueue.some(
@@ -507,7 +525,8 @@ export function AdminPortal({
           galleryImages: ordered,
         };
       });
-      setStudioDataUrl((prev) => prev || uploaded.url);
+      setStudioDataUrl((prev) => (!prev || prev === task.previewUrl ? uploaded.url : prev));
+      setDirectBgOriginalUrl((prev) => (!prev || prev === task.previewUrl ? uploaded.url : prev));
       setAudiencePrompted(true);
     } catch (err: any) {
       if (err?.name === 'AbortError' || controller.signal.aborted) {
@@ -572,7 +591,19 @@ export function AdminPortal({
     }
 
     if (nextTasks.length > 0) {
+      const firstPreview = nextTasks[0].previewUrl;
       setUploadQueue((q) => [...q, ...nextTasks]);
+      // Show uploaded photo instantaneously (< 5ms) before network upload finishes
+      if (!form.coverImageUrl) {
+        setDirectLocalPreviewUrl(firstPreview);
+        setStudioDataUrl(firstPreview);
+        setDirectBgOriginalUrl(firstPreview);
+        setOriginalPreview(null);
+        setAudiencePrompted(true);
+        if (directBgActiveMode === 'custom') {
+          void applyDirectBackgroundChoice({ sourceOverrideUrl: firstPreview });
+        }
+      }
     }
     if (errors.length > 0) {
       showToast(errors[0]);
@@ -583,7 +614,11 @@ export function AdminPortal({
           : `Skipped ${skippedDupes} duplicate file(s) already in queue.`
       );
     } else if (nextTasks.length > 0) {
-      showToast(`Uploading ${nextTasks.length} clear photo(s)...`);
+      showToast(
+        nextTasks.length > 1
+          ? `Preview ready! Uploading ${nextTasks.length} photos in background...`
+          : 'Preview ready! Saving photo in background...'
+      );
     }
   };
 
@@ -631,18 +666,18 @@ export function AdminPortal({
     const aiCtrl = new AbortController();
     aiAbortRef.current = aiCtrl;
     try {
-      // AI Studio Cleaner mode: keep untouched original unchanged and generate fast separate enhanced preview
+      // AI Studio Cleaner mode: run original preservation upload & ultra-fast AI cleaning in parallel
       setAiDurationMs(null);
-      setAiStatus('Preserving original photo & starting AI Studio...');
-      const untouchedUploads = await Promise.all(
+      setAiCleaningMode(null);
+      setAiStatus('Cleaning noisy background & saving original...');
+
+      const uploadPromise = Promise.all(
         files.map(async (file) => {
           const blob = await prepareDirectJewelryBlob(file, 1024, aiCtrl.signal);
           return api.uploadImageFile(blob, undefined, aiCtrl.signal);
         })
       );
-      const untouchedUrls = untouchedUploads.map((u) => u.url);
-
-      const result = await processNoisyJewelryImage(files[0], {
+      const cleanPromise = processNoisyJewelryImage(files[0], {
         backdrop,
         enhanceLuster,
         framing: studioFraming,
@@ -650,12 +685,16 @@ export function AdminPortal({
         onStage: (stage) => setAiStatus(stage),
       });
 
+      const [untouchedUploads, result] = await Promise.all([uploadPromise, cleanPromise]);
+      const untouchedUrls = untouchedUploads.map((u) => u.url);
+
       setOriginalPreview(result.originalDataUrl);
       setCutoutDataUrl(result.cutoutDataUrl);
       setStudioDataUrl(result.studioDataUrl);
       setUsedAiSeg(result.usedAiSegmentation);
+      setAiCleaningMode(result.cleaningMode || 'instant');
       setAiDurationMs(result.durationMs);
-      setAiWarmStatus('ready');
+      if (result.cleaningMode === 'neural') setAiWarmStatus('ready');
       setAiOriginalUploadedUrl(untouchedUrls[0]);
       setAiTargetSlotUrl(untouchedUrls[0]);
       setAiApproved(false);
@@ -676,9 +715,11 @@ export function AdminPortal({
 
       setAiStatus(null);
       setAudiencePrompted(true);
-      showToast(
-        `AI Studio preview ready in ${(result.durationMs / 1000).toFixed(1)}s! Compare & click Approve.`
-      );
+      const speedLabel =
+        result.durationMs < 1000
+          ? `${result.durationMs} ms`
+          : `${(result.durationMs / 1000).toFixed(1)}s`;
+      showToast(`AI Studio preview ready in ${speedLabel}! Compare & click Approve.`);
     } catch (err: any) {
       setAiStatus(null);
       if (err?.name !== 'AbortError') {
@@ -789,18 +830,20 @@ export function AdminPortal({
     }
   };
 
-  const handleCleanExistingPhoto = async (sourceUrl: string) => {
+  const handleCleanExistingPhoto = async (sourceUrl: string, forceDeepAi = false) => {
     if (!sourceUrl || aiStatus) return;
     setUploadMode('ai');
     setAiDurationMs(null);
+    setAiCleaningMode(null);
     const aiCtrl = new AbortController();
     aiAbortRef.current = aiCtrl;
-    setAiStatus('Loading photo into AI Studio Cleaner...');
+    setAiStatus(forceDeepAi ? 'Running Deep Neural AI background pass...' : 'Cleaning photo in AI Studio...');
     try {
       const result = await processNoisyJewelryImage(sourceUrl, {
         backdrop,
         enhanceLuster,
         framing: studioFraming,
+        forceDeepAi,
         signal: aiCtrl.signal,
         onStage: (stage) => setAiStatus(stage),
       });
@@ -808,14 +851,17 @@ export function AdminPortal({
       setCutoutDataUrl(result.cutoutDataUrl);
       setStudioDataUrl(result.studioDataUrl);
       setUsedAiSeg(result.usedAiSegmentation);
+      setAiCleaningMode(result.cleaningMode || (forceDeepAi ? 'neural' : 'instant'));
       setAiDurationMs(result.durationMs);
-      setAiWarmStatus('ready');
-      setAiOriginalUploadedUrl(sourceUrl);
-      setAiTargetSlotUrl(sourceUrl);
+      if (result.cleaningMode === 'neural') setAiWarmStatus('ready');
+      setAiOriginalUploadedUrl(aiOriginalUploadedUrl || sourceUrl);
+      setAiTargetSlotUrl(aiTargetSlotUrl || sourceUrl);
       setAiApproved(false);
-      showToast(
-        `AI Studio preview ready in ${(result.durationMs / 1000).toFixed(1)}s! Compare and click Approve.`
-      );
+      const speedLabel =
+        result.durationMs < 1000
+          ? `${result.durationMs} ms`
+          : `${(result.durationMs / 1000).toFixed(1)}s`;
+      showToast(`AI Studio preview ready in ${speedLabel}! Compare and click Approve.`);
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
         showToast(`AI Cleaner error: ${err?.message || 'Failed to clean photo'}`);
@@ -880,6 +926,144 @@ export function AdminPortal({
     showToast('Updated primary cover photo!');
   };
 
+  const resetDirectBackgroundState = () => {
+    setDirectBgActiveMode('original');
+    setDirectBgPreviewUrl(null);
+    setDirectBgCutoutUrl(null);
+    setDirectBgCutoutForUrl(null);
+    setDirectBgCustomImgUrl(null);
+    setDirectBgApproved(false);
+    setDirectBgNote(null);
+  };
+
+  const applyDirectBackgroundChoice = async (opts: {
+    color?: string;
+    bgImgDataUrl?: string | null;
+    forceNeural?: boolean;
+    sourceOverrideUrl?: string;
+  }) => {
+    const nextColor = opts.color ?? directBgColor;
+    const nextBgImg = opts.bgImgDataUrl === undefined ? directBgCustomImgUrl : opts.bgImgDataUrl;
+    setDirectBgActiveMode('custom');
+    setDirectBgColor(nextColor);
+    setDirectBgCustomImgUrl(nextBgImg);
+    setDirectBgNote(null);
+
+    const activeCover =
+      opts.sourceOverrideUrl ||
+      directBgOriginalUrl ||
+      directLocalPreviewUrl ||
+      form.coverImageUrl ||
+      form.galleryImages[0] ||
+      '';
+    if (!activeCover) {
+      // Pre-selected before uploading photo: choice stays highlighted at the top and auto-applies on upload
+      return;
+    }
+    if (directBgBusy) return;
+
+    // Prefer in-memory local blob URL when available for instant zero-network cutout
+    const matchingTask = uploadQueue.find((t) => t.uploadedUrl === activeCover || t.previewUrl === activeCover);
+    const localFastSource = matchingTask?.previewUrl || activeCover;
+
+    setDirectBgOriginalUrl(activeCover);
+    setDirectBgBusy(true);
+
+    try {
+      let cutout = directBgCutoutUrl;
+      if (!cutout || directBgCutoutForUrl !== localFastSource || opts.forceNeural) {
+        const extracted = await extractCleanSubjectForDirectBg(localFastSource, {
+          forceNeural: opts.forceNeural,
+        });
+        if (!extracted.separated) {
+          setDirectBgPreviewUrl(null);
+          setDirectBgApproved(false);
+          setDirectBgNote(
+            'Background edges blend closely with this jewellery piece — retaining untouched original photo to protect details.'
+          );
+          showToast('Retained original photo so jewellery edges stay 100% intact.');
+          return;
+        }
+        cutout = extracted.cutoutDataUrl;
+        setDirectBgCutoutUrl(cutout);
+        setDirectBgCutoutForUrl(localFastSource);
+      }
+
+      const composited = await compositeDirectBackground(cutout, {
+        color: nextColor,
+        backgroundImageUrl: nextBgImg || undefined,
+        size: 960,
+      });
+      setDirectBgPreviewUrl(composited);
+      setDirectBgApproved(false);
+    } catch (err: any) {
+      showToast(`Background preview failed: ${err?.message || 'Error'}`);
+    } finally {
+      setDirectBgBusy(false);
+    }
+  };
+
+  const handleDirectBgImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.type && !ALLOWED_DIRECT_MIME.has(file.type.toLowerCase())) {
+      showToast('Unsupported background format. Use JPG, PNG, WebP, or AVIF.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const bgUrl = String(reader.result || '');
+      if (bgUrl) void applyDirectBackgroundChoice({ bgImgDataUrl: bgUrl });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleApproveDirectBackground = async () => {
+    if (!directBgPreviewUrl) return;
+    setDirectBgBusy(true);
+    try {
+      const res = await api.uploadImage(directBgPreviewUrl);
+      const orig = directBgOriginalUrl || form.coverImageUrl;
+      setForm((f) => {
+        const rest = f.galleryImages.filter((u) => u !== res.url && u !== orig);
+        const preservedOrig = orig ? [orig] : [];
+        // Replace cover with approved customized photo while keeping untouched original safely in gallery
+        const nextGallery = [res.url, ...preservedOrig, ...rest];
+        return {
+          ...f,
+          coverImageUrl: res.url,
+          cutoutImageUrl: null,
+          galleryImages: nextGallery,
+        };
+      });
+      setStudioDataUrl(res.url);
+      setDirectBgApproved(true);
+      showToast('Custom background approved & applied! Untouched original kept in gallery.');
+    } catch (err: any) {
+      showToast(`Failed to apply background: ${err?.message || 'Error'}`);
+    } finally {
+      setDirectBgBusy(false);
+    }
+  };
+
+  const handleRevertDirectBackground = () => {
+    const orig = directBgOriginalUrl;
+    if (orig) {
+      setForm((f) => {
+        const nextGallery = [orig, ...f.galleryImages.filter((u) => u !== orig)];
+        return {
+          ...f,
+          coverImageUrl: orig,
+          galleryImages: nextGallery,
+        };
+      });
+      setStudioDataUrl(orig);
+    }
+    resetDirectBackgroundState();
+    showToast('Reverted to original untouched jewellery image.');
+  };
+
   const handleRemoveGalleryImage = (idx: number) => {
     const removedUrl = form.galleryImages[idx];
     const nextGallery = form.galleryImages.filter((_, i) => i !== idx);
@@ -893,8 +1077,14 @@ export function AdminPortal({
       setAiOriginalUploadedUrl(null);
       setAiTargetSlotUrl(null);
       setAiApproved(false);
+      setDirectLocalPreviewUrl(null);
+      setDirectBgOriginalUrl(null);
+      resetDirectBackgroundState();
     } else if (idx === 0) {
       setStudioDataUrl(nextGallery[0]);
+      setDirectLocalPreviewUrl(null);
+      setDirectBgOriginalUrl(nextGallery[0]);
+      resetDirectBackgroundState();
     }
   };
 
@@ -973,6 +1163,9 @@ export function AdminPortal({
       setAiApproved(false);
       setUsedAiSeg(null);
       setAudiencePrompted(false);
+      setDirectLocalPreviewUrl(null);
+      setDirectBgOriginalUrl(null);
+      resetDirectBackgroundState();
     } catch (err: any) {
       showToast(`Save failed: ${err?.message}`);
     } finally {
@@ -1025,6 +1218,9 @@ export function AdminPortal({
     setAiTargetSlotUrl(null);
     setAiApproved(false);
     setUsedAiSeg(null);
+    setDirectLocalPreviewUrl(null);
+    setDirectBgOriginalUrl(initialGallery[0] || item.coverImageUrl || null);
+    resetDirectBackgroundState();
     setActiveTab('post');
   };
 
@@ -1618,6 +1814,115 @@ export function AdminPortal({
                   </button>
                 </div>
 
+                {/* Top Background Colour Options for Direct Clear Upload (Always Present at the Top!) */}
+                {uploadMode === 'direct' && (
+                  <div className="p-3.5 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#831B2C]">
+                        Studio Background Colour Options
+                      </span>
+                      {(directBgActiveMode === 'custom' || directBgPreviewUrl) && (
+                        <button
+                          type="button"
+                          onClick={handleRevertDirectBackground}
+                          className="text-[10px] font-bold text-[#942134] hover:underline cursor-pointer"
+                        >
+                          Reset to Original
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleRevertDirectBackground}
+                        className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
+                          directBgActiveMode === 'original'
+                            ? 'bg-[#942134] text-[#F5E8D5] border-[#942134]'
+                            : 'bg-[#F5E8D5] text-[#521621] border-[#C89B42]/60'
+                        }`}
+                      >
+                        Original
+                      </button>
+                      {DIRECT_BG_PRESETS.map((preset) => {
+                        const active =
+                          directBgActiveMode === 'custom' &&
+                          !directBgCustomImgUrl &&
+                          directBgColor.toLowerCase() === preset.color.toLowerCase();
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            disabled={directBgBusy}
+                            onClick={() =>
+                              applyDirectBackgroundChoice({
+                                color: preset.color,
+                                bgImgDataUrl: null,
+                              })
+                            }
+                            title={preset.label}
+                            className={`px-2 py-1 rounded-lg border text-[10px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50 ${
+                              active
+                                ? 'bg-[#942134] text-[#F5E8D5] border-[#942134]'
+                                : 'bg-[#F5E8D5] text-[#521621] border-[#C89B42]/60 hover:bg-[#EFE0C6]'
+                            }`}
+                          >
+                            <span
+                              className="w-3 h-3 rounded-full border border-black/20 shrink-0"
+                              style={{ backgroundColor: preset.color }}
+                            />
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#F5E8D5] border border-[#C89B42]/60 text-[11px] font-semibold text-[#521621] cursor-pointer">
+                        <span>Custom Colour</span>
+                        <input
+                          type="color"
+                          value={directBgColor}
+                          disabled={directBgBusy}
+                          onChange={(e) =>
+                            applyDirectBackgroundChoice({
+                              color: e.target.value,
+                              bgImgDataUrl: null,
+                            })
+                          }
+                          className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
+                        />
+                        <span className="font-mono-num text-[10px] uppercase">{directBgColor}</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5E8D5] hover:bg-[#EFE0C6] border border-[#C89B42]/60 text-[11px] font-bold text-[#831B2C] cursor-pointer transition">
+                        <ImagePlus className="w-3.5 h-3.5 text-[#942134]" />
+                        Custom BG Image
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/avif"
+                          disabled={directBgBusy}
+                          onChange={handleDirectBgImageUpload}
+                          className="hidden"
+                        />
+                      </label>
+
+                      {directBgBusy && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#942134]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Applying...
+                        </span>
+                      )}
+                    </div>
+
+                    {directBgNote && (
+                      <div className="p-2 rounded-xl bg-amber-100 border border-amber-300 text-[11px] text-amber-900">
+                        {directBgNote}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* AI Studio Backdrop Chooser */}
                 {uploadMode === 'ai' && (
                   <div className="space-y-3 p-3.5 rounded-2xl bg-[#EAD5B8] border border-[#C89B42]/60">
@@ -1868,7 +2173,7 @@ export function AdminPortal({
                 </div>
 
                 {/* Preview & AI Studio Comparison Approval */}
-                {(studioDataUrl || form.coverImageUrl) && (
+                {(studioDataUrl || directLocalPreviewUrl || form.coverImageUrl) && (
                   <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#831B2C]">
                       <span>
@@ -1878,7 +2183,10 @@ export function AdminPortal({
                         <div className="flex flex-wrap items-center gap-1.5">
                           {aiDurationMs !== null && (
                             <span className="text-[10px] px-2 py-0.5 rounded-full font-mono-num font-bold bg-[#EAD5B8] text-[#831B2C] border border-[#C89B42]/60">
-                              {(aiDurationMs / 1000).toFixed(1)}s
+                              {aiDurationMs < 1000
+                                ? `${aiDurationMs} ms`
+                                : `${(aiDurationMs / 1000).toFixed(1)}s`}
+                              {aiCleaningMode === 'instant' ? ' • Instant' : ' • Deep AI'}
                             </span>
                           )}
                           <span
@@ -1894,43 +2202,77 @@ export function AdminPortal({
                                 ? 'BG Removed • Pending Approval'
                                 : 'Border Cleanup • Pending Approval'}
                           </span>
+                          {aiCleaningMode === 'instant' && originalPreview && (
+                            <button
+                              type="button"
+                              disabled={Boolean(aiStatus)}
+                              onClick={() => handleCleanExistingPhoto(originalPreview, true)}
+                              className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-[#942134] text-[#F5E8D5] hover:bg-[#831B2C] cursor-pointer transition disabled:opacity-50"
+                            >
+                              Deep Neural Refine
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
-                    <div className={`grid gap-3 ${originalPreview ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                      {originalPreview && (
+                    <div
+                      className={`grid gap-2.5 mx-auto ${
+                        originalPreview || directBgPreviewUrl
+                          ? 'grid-cols-2 max-w-[380px]'
+                          : 'grid-cols-1 max-w-[235px] sm:max-w-[260px]'
+                      }`}
+                    >
+                      {(originalPreview || (uploadMode === 'direct' && directBgPreviewUrl && directBgOriginalUrl)) && (
                         <div className="space-y-1">
                           <div
                             className={`aspect-square rounded-xl overflow-hidden border-2 bg-[#EAD5B8] ${
-                              !aiApproved ? 'border-[#942134] ring-2 ring-[#C89B42]/60' : 'border-[#C89B42]/50'
+                              !(originalPreview ? aiApproved : directBgApproved)
+                                ? 'border-[#942134] ring-2 ring-[#C89B42]/60'
+                                : 'border-[#C89B42]/50'
                             }`}
                           >
                             <img
-                              src={originalPreview}
+                              src={originalPreview || directBgOriginalUrl || ''}
                               alt="Original untouched"
                               className="w-full h-full object-contain"
                             />
                           </div>
                           <div className="text-[10px] text-center font-semibold text-[#521621]">
-                            Original (Untouched) {!aiApproved ? '• Active' : ''}
+                            Original (Untouched){' '}
+                            {!(originalPreview ? aiApproved : directBgApproved) ? '• Active' : ''}
                           </div>
                         </div>
                       )}
                       <div className="space-y-1">
                         <div
                           className={`aspect-square rounded-xl overflow-hidden border-2 bg-[#EAD5B8] ${
-                            originalPreview && aiApproved
+                            (originalPreview && aiApproved) || (directBgPreviewUrl && directBgApproved)
                               ? 'border-emerald-700 ring-2 ring-emerald-500/40'
                               : 'border-[#C89B42]'
                           }`}
                         >
                           <img
-                            src={originalPreview ? studioDataUrl || form.coverImageUrl : form.coverImageUrl || studioDataUrl || ''}
+                            src={(() => {
+                              if (originalPreview) {
+                                return studioDataUrl || form.coverImageUrl;
+                              }
+                              if (directBgPreviewUrl && uploadMode === 'direct') {
+                                return directBgPreviewUrl;
+                              }
+                              const remoteTarget = form.coverImageUrl || studioDataUrl || '';
+                              // Prefer instantaneous in-memory blob preview whenever available so zero wait/flicker happens
+                              const localMatch = uploadQueue.find((t) => t.uploadedUrl === remoteTarget);
+                              return localMatch?.previewUrl || directLocalPreviewUrl || remoteTarget;
+                            })()}
                             alt="Uploaded preview"
                             onError={(e) => {
-                              e.currentTarget.src = '/images/kasu-haram.svg';
+                              const curSrc = e.currentTarget.getAttribute('src') || '';
+                              const localMatch = uploadQueue.find((t) => t.uploadedUrl === curSrc);
+                              if (localMatch?.previewUrl && curSrc !== localMatch.previewUrl) {
+                                e.currentTarget.src = localMatch.previewUrl;
+                              }
                             }}
-                            className={`w-full h-full ${originalPreview ? 'object-contain' : 'object-cover'}`}
+                            className="w-full h-full object-contain"
                           />
                         </div>
                         <div className="text-[10px] text-center font-bold text-[#942134]">
@@ -1938,10 +2280,41 @@ export function AdminPortal({
                             ? aiApproved
                               ? 'AI Studio Enhanced • Active'
                               : 'AI Studio Preview (Design & Colour Unchanged)'
-                            : 'Customer Storefront View'}
+                            : directBgPreviewUrl && uploadMode === 'direct'
+                              ? directBgApproved
+                                ? 'Custom Background • Applied'
+                                : 'Background Preview (Pending Approval)'
+                              : 'Primary Cover Preview'}
                         </div>
                       </div>
                     </div>
+
+                    {/* Approve / Refine Buttons for Direct Upload Custom Background */}
+                    {uploadMode === 'direct' && !originalPreview && directBgPreviewUrl && (
+                      <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 pt-1 max-w-[380px] mx-auto">
+                        <button
+                          type="button"
+                          disabled={directBgBusy}
+                          onClick={handleApproveDirectBackground}
+                          className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                            directBgApproved
+                              ? 'bg-emerald-800 text-[#F5E8D5]'
+                              : 'bg-[#942134] hover:bg-[#831B2C] text-[#F5E8D5]'
+                          } disabled:opacity-50`}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          {directBgApproved ? 'Approved & Saved' : 'Approve Background'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={directBgBusy}
+                          onClick={() => applyDirectBackgroundChoice({ forceNeural: true })}
+                          className="py-2 px-3 rounded-xl text-xs font-bold bg-[#F5E8D5] border border-[#C89B42]/70 text-[#831B2C] hover:bg-[#EFE0C6] cursor-pointer transition"
+                        >
+                          Refine Edges (AI)
+                        </button>
+                      </div>
+                    )}
 
                     {originalPreview && studioDataUrl && (
                       <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 pt-1">
@@ -2057,7 +2430,10 @@ export function AdminPortal({
                                 src={url}
                                 alt={`Product preview ${idx + 1}`}
                                 onError={(e) => {
-                                  e.currentTarget.src = '/images/kasu-haram.svg';
+                                  const localMatch = uploadQueue.find((t) => t.uploadedUrl === url);
+                                  if (localMatch?.previewUrl && e.currentTarget.src !== localMatch.previewUrl) {
+                                    e.currentTarget.src = localMatch.previewUrl;
+                                  }
                                 }}
                                 className="w-full h-full object-cover"
                               />
@@ -2172,6 +2548,9 @@ export function AdminPortal({
                       setStudioDataUrl(null);
                       setOriginalPreview(null);
                       setCutoutDataUrl(null);
+                      setDirectLocalPreviewUrl(null);
+                      setDirectBgOriginalUrl(null);
+                      resetDirectBackgroundState();
                     }}
                     className="text-xs text-[#942134] font-bold hover:underline cursor-pointer"
                   >

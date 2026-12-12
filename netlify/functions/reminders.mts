@@ -24,6 +24,30 @@ export default async (req: Request) => {
   const hasTwilio = Boolean(twSid && twAuth && twFrom);
 
   if (req.method === "GET") {
+    const url = new URL(req.url);
+    const checkMessageId = (url.searchParams.get("messageId") || "").trim();
+    const providerParam = (url.searchParams.get("provider") || "").trim();
+    if (checkMessageId && providerParam === "twilio" && hasTwilio) {
+      try {
+        const auth = Buffer.from(`${twSid}:${twAuth}`).toString("base64");
+        const msgRes = await fetch(
+          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twSid)}/Messages/${encodeURIComponent(checkMessageId)}.json`,
+          { headers: { Authorization: `Basic ${auth}` } }
+        );
+        const msgData = (await msgRes.json().catch(() => ({}))) as Record<string, any>;
+        if (msgRes.ok) {
+          return Response.json({
+            ok: msgData.status !== "failed" && msgData.status !== "undelivered",
+            status: msgData.status || "unknown",
+            provider: "twilio",
+            messageId: checkMessageId,
+            error: msgData.error_message || undefined,
+          });
+        }
+      } catch {
+        // fall through cleanly
+      }
+    }
     return Response.json({
       providers: {
         whatsappCloudConfigured: hasWhatsAppCloud,
@@ -71,12 +95,19 @@ export default async (req: Request) => {
             recipient_type: "individual",
             to: `91${phone10}`,
             type: "text",
-            text: { preview_url: false, body: message },
+            text: { preview_url: true, body: message },
           }),
         }
       );
       const data = (await res.json().catch(() => ({}))) as Record<string, any>;
       if (!res.ok) {
+        const errCode = Number(data?.error?.code || 0);
+        const status =
+          res.status === 429 || errCode === 130429
+            ? 429
+            : res.status >= 400 && res.status < 500
+              ? res.status
+              : 502;
         return Response.json(
           {
             ok: false,
@@ -84,12 +115,17 @@ export default async (req: Request) => {
             provider: "whatsapp-cloud",
             error: data?.error?.message || `WhatsApp Cloud API returned ${res.status}`,
           },
-          { status: 502 }
+          { status }
         );
       }
+      const rawStatus = String(data?.messages?.[0]?.message_status || "accepted").toLowerCase();
+      const mappedStatus =
+        rawStatus === "sent" || rawStatus === "delivered" || rawStatus === "read"
+          ? rawStatus
+          : "accepted";
       return Response.json({
         ok: true,
-        status: "sent",
+        status: mappedStatus,
         provider: "whatsapp-cloud",
         channel,
         toPhone: e164,
@@ -124,6 +160,7 @@ export default async (req: Request) => {
       );
       const data = (await res.json().catch(() => ({}))) as Record<string, any>;
       if (!res.ok) {
+        const status = res.status === 429 ? 429 : res.status >= 400 && res.status < 500 ? res.status : 502;
         return Response.json(
           {
             ok: false,
@@ -131,12 +168,17 @@ export default async (req: Request) => {
             provider: "twilio",
             error: data?.message || `Twilio returned ${res.status}`,
           },
-          { status: 502 }
+          { status }
         );
       }
+      const twStatus = String(data?.status || "accepted").toLowerCase();
+      const mappedStatus =
+        twStatus === "sent" || twStatus === "delivered" || twStatus === "read"
+          ? twStatus
+          : "accepted";
       return Response.json({
         ok: true,
-        status: "sent",
+        status: mappedStatus,
         provider: "twilio",
         channel,
         toPhone: e164,
@@ -157,7 +199,7 @@ export default async (req: Request) => {
       status: "unconfigured",
       channel,
       error:
-        "Server messaging provider is not configured (requires Meta WhatsApp Cloud API or Twilio credentials in server environment). Use 'Send via WhatsApp / SMS App' for direct device messaging.",
+        "WhatsApp Business API / Twilio credentials are not configured on the server. Set WHATSAPP_CLOUD_TOKEN + WHATSAPP_PHONE_NUMBER_ID (or Twilio env variables) for Direct Send, or switch to 'Open App' for manual sending.",
     },
     { status: 501 }
   );
